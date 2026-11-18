@@ -76,6 +76,7 @@ src/
 │   ├── task-notifications/       # 任务通知权限与偏好设置 UI
 │   ├── agent/                    # Agent 对话消息与助手面板
 │   ├── diff/                     # 文本/版本对比组件
+│   ├── policy/                   # 隐私政策、通知策略与服务条款的共享阅读框架
 │   └── (shared UI components)    # 其他共享组件
 │
 ├── contexts/                     # React Contexts
