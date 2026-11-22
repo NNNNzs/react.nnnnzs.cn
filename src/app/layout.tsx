@@ -41,7 +41,7 @@ export default async function RootLayout({
 }>) {
   // 获取 GA4 配置
   const analyticsConfig = await getAnalyticsConfig();
-  const renderedAt = formatShanghaiDateTime(new Date());
+  const renderedAt = new Date();
 
   return (
     <html
@@ -51,7 +51,8 @@ export default async function RootLayout({
       <head>
         <meta
           name="next-rendered-at"
-          content={renderedAt}
+          content={formatShanghaiDateTime(renderedAt)}
+          data-rendered-at-ms={renderedAt.getTime()}
           data-cache-scope="full-route"
         />
         <link rel="alternate" type="application/rss+xml" title="NNNNzs RSS Feed" href="/rss.xml" />

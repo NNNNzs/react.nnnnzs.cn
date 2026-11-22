@@ -78,5 +78,6 @@ logs/
 public/version.json
 .workbuddy
 .cdn-purge/
+.isr-cache/
 .secret
 nextjs-page-audit

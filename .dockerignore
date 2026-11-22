@@ -13,6 +13,7 @@ coverage
 
 # Next.js
 .next
+.isr-cache
 out
 
 # 生产构建

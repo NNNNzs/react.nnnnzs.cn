@@ -76,9 +76,10 @@ CACHE_ORIGIN_URL=http://127.0.0.1:3000
 ```
 
 > - `CDN_SITE_URL`：博客 HTML 页面使用的腾讯云 CDN 域名，与 COS 静态资源的 `CDN_URL` 分开。
-> - `CDN_PURGE_SECRET`：部署脚本调用容器内清单消费接口的独立密钥。
-> - `CACHE_ORIGIN_URL`：Next.js 缓存失效后直接访问单实例源站进行预热，默认 `http://127.0.0.1:${PORT:-3000}`。
-> - 页面刷新只在源站预热验证通过后提交；失败仅记录日志，不影响文章发布或部署结果。
+> - `CDN_PURGE_SECRET` 供部署脚本通过回环地址调用源站预热和 CDN 清单消费接口。
+> - `CACHE_ORIGIN_URL` 指定单实例源站地址，默认 `http://127.0.0.1:${PORT:-3000}`。
+> - 生产 Compose 将 `NEXT_ISR_CACHE_DIR` 设为容器路径 `/app/.isr-cache`，对应 `next-isr-cache` 卷。需要同一镜像重建后保留缓存时应保留该卷。
+> - `CDN_PURGE_DEDUPE_MS` 控制同一 URL 和同一版本的成功提交去重窗口，默认 10000 毫秒。
 
 ### 腾讯云人脸识别（IAI）
 ```bash

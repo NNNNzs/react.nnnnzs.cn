@@ -124,10 +124,40 @@ upload_image() {
 }
 deploy_remote() {
   require_command ssh; require_remote_config
-  local remote_tar_q remote_dir_q compose_q
+  local remote_tar_q remote_dir_q compose_q image_name_q tag_q
   remote_tar_q=$(printf '%q' "$REMOTE_TAR"); remote_dir_q=$(printf '%q' "$REMOTE_DIR"); compose_q=$(printf '%q' "$COMPOSE_FILE")
+  image_name_q=$(printf '%q' "$IMAGE_NAME"); tag_q=$(printf '%q' "$TAG")
   info "服务器加载镜像、强制重建服务、清理未使用镜像"
-  "${SSH[@]}" "set -e; docker load -i ${remote_tar_q}; cd ${remote_dir_q}; if docker compose version >/dev/null 2>&1; then docker compose -f ${compose_q} down; docker compose -f ${compose_q} up -d --force-recreate; elif command -v docker-compose >/dev/null 2>&1; then docker-compose -f ${compose_q} down; docker-compose -f ${compose_q} up -d --force-recreate; else echo '未找到 Docker Compose' >&2; exit 1; fi; docker image prune -f; rm -f -- ${remote_tar_q}"
+  "${SSH[@]}" "bash -s -- ${remote_tar_q} ${remote_dir_q} ${compose_q} ${image_name_q} ${tag_q}" <<'REMOTE'
+set -euo pipefail
+tar_path=$1
+cd "$2"
+compose_file=$3
+image=$4
+export IMAGE_TAG=$5
+
+if docker compose version >/dev/null 2>&1; then
+  compose=(docker compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+  compose=(docker-compose)
+else
+  echo '未找到 Docker Compose' >&2
+  exit 1
+fi
+
+container=react-nnnnzs-cn-prod
+current=$(docker inspect --format '{{.Image}}' "$container" 2>/dev/null || true)
+docker load -i "$tar_path"
+next=$(docker image inspect --format '{{.Id}}' "${image}:${IMAGE_TAG}")
+if [[ -n "$current" && "$current" != "$next" ]]; then
+  docker tag "$current" "${image}:previous"
+fi
+"${compose[@]}" -f "$compose_file" down
+"${compose[@]}" -f "$compose_file" up -d --force-recreate
+docker exec "$container" node /app/scripts/cache-after-deploy.cjs || echo '应急部署源站预热未执行' >&2
+docker image prune -f
+rm -f -- "$tar_path"
+REMOTE
 }
 clean_artifacts() {
   info "删除本地构建产物"

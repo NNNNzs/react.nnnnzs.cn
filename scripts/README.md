@@ -22,6 +22,7 @@ scripts/
 │   └── debug-image-gen-curl.ts   # 图片生成调试工具
 ├── prisma-client.ts  # Prisma Client 工厂函数（公共依赖）
 ├── purge-cdn.mjs     # 部署 CDN 影响清单生成器（不直接调用腾讯云）
+├── cache-after-deploy.cjs # 容器健康后调用源站预热和 CDN 清单接口
 ├── archive/          # 已归档的一次性脚本
 └── README.md         # 本文档
 ```
@@ -83,13 +84,16 @@ scripts/
 
 在项目根目录 `.env` 中配置 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`（可选，默认 22）、`DEPLOY_DIR`，以及构建需要的 `DATABASE_URL`、`REDIS_HOST`、`REDIS_PORT`、`REDIS_DB`。默认镜像标签为 `latest`，如需覆盖可配置 `IMAGE_TAG`。如需同步首页部署状态，再配置 `DEPLOY_WEBHOOK_SECRET`（可选覆盖 `WEBHOOK_SECRET`）。脚本会生成部署 JSON，并在镜像中生成现有的 `public/version.json`；CDN 刷新不纳入本地应急流程。构建产物保存在已忽略的 `.deploy/`，不会在成功后自动删除；确认无需重试时运行 `./scripts/deploy/deploy-local.sh clean`。要求 Docker Desktop 已启动，服务器项目目录中存在 `docker-compose.prod.yml` 和 `.env`。可追加 `--no-cache` 完全重建。
 
+应急部署保留上一个运行镜像为 `previous`。容器健康后通过容器中的 `CDN_PURGE_SECRET` 授权源站预热。正常部署和回滚还会消费 CDN 刷新清单。
+
 **功能**:
 - ✅ 一键部署最新版本
 - ✅ 更新应用到最新版本
 - ✅ 对比上次成功部署 commit，生成并在新容器健康后消费 CDN 刷新清单
+- ✅ 容器健康后分批预热入口、合集和文章详情
 - ✅ 重启、停止、启动容器
 - ✅ 查看日志和状态
-- ✅ 回滚到上一个版本
+- ✅ 回滚到 `previous` 镜像，清空该构建的文章缓存后重新预热
 - ✅ 清理旧镜像
 
 **使用方法**:

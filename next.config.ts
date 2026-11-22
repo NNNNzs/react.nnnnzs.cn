@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  cacheHandler: process.env.NODE_ENV === "development"
+    ? undefined
+    : require.resolve("./next-cache-handler.cjs"),
   /* config options here */
   reactCompiler: true,
   async headers() {

@@ -159,9 +159,7 @@ export async function getPostList(params: QueryCondition): Promise<PageQueryRes<
   const [data, count] = await Promise.all([
     prisma.tbPost.findMany({
       where: whereConditions,
-      orderBy: {
-        date: 'desc',
-      },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
       take: pageSize,
       skip: (pageNum - 1) * pageSize,
       select: {

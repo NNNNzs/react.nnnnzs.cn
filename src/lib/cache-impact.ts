@@ -6,7 +6,8 @@ export type CacheImpactSource = 'post' | 'collection' | 'deploy';
 export interface WarmupTarget {
   path: string;
   expectedPostId?: number;
-  expectedUpdatedAt?: string;
+  expectedPostVersion?: string;
+  expectedRedirect?: string;
   expectedVisibility?: 'visible' | 'absent';
   verifyRenderMarker?: boolean;
 }
@@ -69,7 +70,11 @@ export const PUBLIC_PAGE_PATHS = {
   sitemap: '/sitemap.xml',
 } as const;
 
+export const DEPLOY_WARMUP_HOME_POSTS = 30;
+export const DEPLOY_WARMUP_COLLECTION_POSTS = 20;
+
 const DETAIL_FIELDS = new Set(['content', 'description', 'cover', 'layout']);
+const LIST_CARD_FIELDS = new Set(['description', 'cover']);
 const IDENTITY_FIELDS = new Set(['title', 'date', 'path']);
 const VISIBILITY_FIELDS = new Set(['hide', 'is_delete']);
 const SEO_FIELDS = new Set(['seo_indexable']);
@@ -82,6 +87,28 @@ const INTERNAL_FIELDS = new Set([
   'updated',
   'created_by',
 ]);
+
+export function buildDeployWarmupStages(
+  home: Array<{ id: number; path: string }>,
+  collections: Array<{ slug: string; articles: Array<{ id: number; path: string }> }>,
+) {
+  const posts = new Map<number, string>();
+  const candidates = [
+    ...home.slice(0, DEPLOY_WARMUP_HOME_POSTS),
+    ...collections.flatMap((item) => item.articles.slice(0, DEPLOY_WARMUP_COLLECTION_POSTS)),
+  ];
+  for (const { id, path } of candidates) {
+    if (path && !posts.has(id)) posts.set(id, publicRoute.post(path));
+  }
+  return [
+    [
+      PUBLIC_PAGE_PATHS.home, PUBLIC_PAGE_PATHS.archives, PUBLIC_PAGE_PATHS.collectionsIndex,
+      PUBLIC_PAGE_PATHS.categoriesIndex, PUBLIC_PAGE_PATHS.tagsIndex,
+    ],
+    collections.map(({ slug }) => publicRoute.collection(slug)),
+    [...posts.values()],
+  ];
+}
 
 export function normalizePublicPath(value: string): string {
   const trimmed = value.trim();
@@ -152,17 +179,12 @@ function intersects(fields: Set<string>, candidates: Set<string>): boolean {
 
 function makeWarmupTarget(
   path: string,
-  post?: SerializedPost | null,
+  post?: Pick<SerializedPost, 'id'> | null,
   expectedVisibility: 'visible' | 'absent' = 'visible',
-  allowCurrentVisibleAlias = false,
 ): WarmupTarget {
   return {
     path: normalizePublicPath(path),
     expectedPostId: post?.id,
-    expectedUpdatedAt:
-      expectedVisibility === 'visible' || allowCurrentVisibleAlias
-        ? post?.updated || undefined
-        : undefined,
     expectedVisibility,
     verifyRenderMarker: !path.endsWith('.xml'),
   };
@@ -226,6 +248,7 @@ export function collectPostCacheImpact(context: PostCacheImpactContext): CacheIm
   const identityChanged = context.kind !== 'update' || intersects(fields, IDENTITY_FIELDS);
   const visibilityChanged = context.kind !== 'update' || intersects(fields, VISIBILITY_FIELDS);
   const taxonomyChanged = context.kind !== 'update' || intersects(fields, TAXONOMY_FIELDS);
+  const listCardChanged = intersects(fields, LIST_CARD_FIELDS);
 
   const beforeTags = normalizeTags(context.before);
   const afterTags = normalizeTags(context.after);
@@ -260,7 +283,6 @@ export function collectPostCacheImpact(context: PostCacheImpactContext): CacheIm
           context.before.path,
           afterPublic ? context.after : context.before,
           oldPathRemainsPublic ? 'visible' : 'absent',
-          Boolean(afterPublic && context.after?.path !== context.before.path),
         ),
       );
     }
@@ -277,6 +299,12 @@ export function collectPostCacheImpact(context: PostCacheImpactContext): CacheIm
     addPage(PUBLIC_PAGE_PATHS.home);
     addPage(PUBLIC_PAGE_PATHS.archives);
     addPage(PUBLIC_PAGE_PATHS.sitemap, makeWarmupTarget(PUBLIC_PAGE_PATHS.sitemap));
+  }
+
+  if (listCardChanged) {
+    nextTags.add('home');
+    nextTags.add('post-list');
+    addPage(PUBLIC_PAGE_PATHS.home);
   }
 
   if (seoChanged) {
@@ -307,7 +335,7 @@ export function collectPostCacheImpact(context: PostCacheImpactContext): CacheIm
   }
 
 
-  if (seoChanged) {
+  if (seoChanged || listCardChanged || identityChanged) {
     for (const tag of unique([...beforeTags, ...afterTags])) addPage(publicRoute.tag(tag));
     for (const category of unique([beforeCategory || '', afterCategory || ''])) {
       addPage(publicRoute.category(category));
@@ -365,7 +393,7 @@ export function collectCollectionCacheImpact(
     nextPaths: [...paths],
     warmupTargets: [...paths].map((path) => {
       const post = context.posts.find((candidate) => candidate.path === path);
-      return makeWarmupTarget(path, post as SerializedPost | undefined);
+      return makeWarmupTarget(path, post);
     }),
     cdnPagePaths: [...paths],
     cdnAssetUrls: [],
@@ -424,7 +452,7 @@ export function collectCollectionEntityCacheImpact(
     if (!isPublicPost(post as SerializedPost) || !post.path) continue;
     const path = publicRoute.post(post.path);
     paths.add(path);
-    warmups.push(makeWarmupTarget(path, post as SerializedPost));
+    warmups.push(makeWarmupTarget(path, post));
   }
 
   return normalizeCacheImpactPlan({
@@ -516,7 +544,7 @@ export function collectDeployCacheImpact(
     source: 'deploy',
     nextTags: [],
     nextPaths: [],
-    warmupTargets: [...paths].map((path) => makeWarmupTarget(path)),
+    warmupTargets: [],
     cdnPagePaths: [...paths],
     cdnAssetUrls: [...assets],
     cdnFullSite: fullSite,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SerializedPost } from '@/dto/post.dto';
 import {
+  buildDeployWarmupStages,
   collectCollectionCacheImpact,
   collectDeployCacheImpact,
   collectPostCacheImpact,
@@ -9,7 +10,8 @@ import {
   publicRoute,
   type CacheImpactPlan,
 } from '@/lib/cache-impact';
-import { executeCacheImpactBackground } from '@/services/cache-refresh';
+import { createCacheRefreshQueue } from '@/services/cache-refresh';
+import { getPostCacheVersion } from '@/lib/post-cache-version';
 import { classifyTencentCdnTargets } from '@/services/tencent-cdn';
 
 function post(overrides: Partial<SerializedPost> = {}): SerializedPost {
@@ -106,8 +108,8 @@ test('identity and taxonomy updates include both old and new relationships', () 
     'absent',
   );
   assert.equal(
-    plan.warmupTargets.find((target) => target.path === before.path)?.expectedUpdatedAt,
-    after.updated,
+    plan.warmupTargets.find((target) => target.path === before.path)?.expectedPostId,
+    after.id,
   );
 });
 
@@ -263,7 +265,7 @@ test('plan normalization deduplicates and canonicalizes all path targets', () =>
   assert.deepEqual(plan.warmupTargets, [{ path: '/a', expectedVisibility: 'visible' }]);
 });
 
-test('CDN classification uses exact URLs for root, XML and assets', () => {
+test('CDN classification uses exact URLs for concrete pages and assets', () => {
   const previousSiteUrl = process.env.CDN_SITE_URL;
   process.env.CDN_SITE_URL = 'https://www.example.cn';
   try {
@@ -276,8 +278,9 @@ test('CDN classification uses exact URLs for root, XML and assets', () => {
         'https://static.example.cn/image.png',
         'https://www.example.cn/',
         'https://www.example.cn/rss.xml',
+        'https://www.example.cn/article',
       ],
-      pathTargets: ['https://www.example.cn/article/'],
+      pathTargets: [],
     });
   } finally {
     if (previousSiteUrl === undefined) delete process.env.CDN_SITE_URL;
@@ -285,7 +288,7 @@ test('CDN classification uses exact URLs for root, XML and assets', () => {
   }
 });
 
-test('origin validation purges only paths that regenerated successfully', async () => {
+test('origin validation retries only failed paths and purges verified paths', async () => {
   const plan: CacheImpactPlan = {
     source: 'post',
     nextTags: [],
@@ -297,11 +300,12 @@ test('origin validation purges only paths that regenerated successfully', async 
     cdnPagePaths: ['/fresh', '/stale'],
     cdnAssetUrls: [],
   };
-  let purged: CacheImpactPlan | undefined;
-  await executeCacheImpactBackground(plan, Date.now(), {
+  const purged: string[] = [];
+  const delays: number[] = [];
+  const prepare = createCacheRefreshQueue({
     fetchOrigin: (async (url: string | URL | Request) => {
       const path = new URL(String(url)).pathname;
-      const renderedAt = path === '/fresh'
+      const renderedAt = path === '/fresh' || delays.length === 3
         ? '2099-01-01 00:00:00'
         : '2020-01-01 00:00:00';
       return new Response(
@@ -310,14 +314,122 @@ test('origin validation purges only paths that regenerated successfully', async 
       );
     }) as typeof fetch,
     purge: async (input) => {
-      purged = {
-        source: 'post',
-        nextTags: [],
-        nextPaths: [],
-        warmupTargets: [],
-        ...input,
-      };
+      purged.push(...input.cdnPagePaths);
     },
+    wait: async (ms) => { delays.push(ms); },
   });
-  assert.deepEqual(purged?.cdnPagePaths, ['/fresh']);
+  await prepare(plan, Date.now())();
+  assert.deepEqual(delays, [1000, 3000, 10_000]);
+  assert.deepEqual(purged, ['/fresh', '/stale']);
+});
+
+test('cover and description edits refresh the article cards and affiliated lists', () => {
+  const before = post();
+  for (const field of ['cover', 'description'] as const) {
+    const plan = collectPostCacheImpact({
+      kind: 'update',
+      before,
+      after: post({ [field]: 'new' }),
+      changedFields: [field],
+    });
+    for (const path of ['/', before.path, '/tags/old%2Ftag', '/categories/old%20category']) {
+      assert.ok(plan.nextPaths.includes(path));
+      assert.ok(plan.cdnPagePaths.includes(path));
+    }
+    assert.ok(plan.nextTags.includes('home'));
+  }
+});
+
+test('deployment warms entries and collections before the ordered and deduplicated articles', () => {
+  const items = (first: number, length: number) => Array.from({ length }, (_, index) => {
+    const id = first + index;
+    return { id, path: `/2026/07/31/${id}` };
+  });
+  const [entries, collections, articles] = buildDeployWarmupStages(items(1, 32), [
+    { slug: '合集', articles: items(29, 22) },
+    { slug: 'series-2', articles: items(100, 21) },
+  ]);
+  assert.deepEqual(entries, ['/', '/archives', '/collections', '/categories', '/tags']);
+  assert.deepEqual(collections, ['/collections/%E5%90%88%E9%9B%86', '/collections/series-2']);
+  assert.deepEqual(articles, [...items(1, 48), ...items(100, 20)].map(({ path }) => path));
+});
+
+test('a consecutive save replaces an in-flight warmup and checks the latest same-second fingerprint', async () => {
+  const first = post({ content: 'first' });
+  const second = post({ content: 'second' });
+  assert.equal(first.updated, second.updated);
+  assert.notEqual(getPostCacheVersion(first), getPostCacheVersion(second));
+
+  let current = first;
+  let read = 0;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const purged: string[] = [];
+  const prepare = createCacheRefreshQueue({
+    getPost: async () => current,
+    fetchOrigin: async () => {
+      const snapshot = current;
+      if (++read === 1) {
+        started.resolve();
+        await release.promise;
+      }
+      return new Response(
+        `<meta name="next-rendered-at" data-rendered-at-ms="1000"><meta name="post-cache-debug" data-post-id="1" data-post-cache-version="${getPostCacheVersion(snapshot)}">`,
+      );
+    },
+    purge: async (_plan, options) => { purged.push(options?.revision ?? ''); },
+  });
+  const impact = (after: SerializedPost) => {
+    const plan = collectPostCacheImpact({ kind: 'update', before: post(), after, changedFields: ['content'] });
+    return { ...plan, cdnPagePaths: [after.path] };
+  };
+  const oldRefresh = prepare(impact(first), 500)();
+  await started.promise;
+  current = second;
+  const newRefresh = prepare(impact(second), 501)();
+  release.resolve();
+  await Promise.all([oldRefresh, newRefresh]);
+  assert.equal(purged.length, 1);
+  assert.ok(purged[0].endsWith(`:visible::${getPostCacheVersion(second)}`));
+});
+
+test('hide purges the URL only after the source stops returning the article', async () => {
+  const before = post();
+  const after = post({ hide: '1' });
+  const plan = collectPostCacheImpact({ kind: 'update', before, after, changedFields: ['hide'] });
+  let responses = 0;
+  let purgeAt = 0;
+  const prepare = createCacheRefreshQueue({
+    getPost: async () => after,
+    fetchOrigin: async () => new Response('article', { status: ++responses === 1 ? 200 : 404 }),
+    purge: async () => { purgeAt = responses; },
+    wait: async () => {},
+  });
+  await prepare({ ...plan, cdnPagePaths: [before.path] }, 500)();
+  assert.equal(purgeAt, 2);
+});
+
+test('a renamed article verifies the canonical response before purging the old URL', async () => {
+  const before = post();
+  const after = post({ path: '/2026/07/31/renamed', title: 'renamed' });
+  const plan = collectPostCacheImpact({ kind: 'update', before, after, changedFields: ['path', 'title'] });
+  const requested: string[] = [];
+  const purged: string[] = [];
+  const prepare = createCacheRefreshQueue({
+    getPost: async () => after,
+    fetchOrigin: async (url) => {
+      const path = new URL(String(url)).pathname;
+      requested.push(path);
+      if (path === before.path) return new Response(null, { status: 308, headers: { Location: after.path } });
+      const version = getPostCacheVersion(requested.length === 2 ? before : after);
+      return new Response(
+        `<meta name="next-rendered-at" data-rendered-at-ms="1000"><meta name="post-cache-debug" data-post-id="1" data-post-cache-version="${version}">`,
+      );
+    },
+    purge: async ({ cdnPagePaths }) => { purged.push(...cdnPagePaths); },
+    wait: async () => { assert.deepEqual(purged, []); },
+  });
+  await prepare({ ...plan, cdnPagePaths: [before.path] }, 500)();
+  assert.deepEqual(requested, [before.path, after.path, before.path, after.path]);
+  assert.deepEqual(purged, [before.path]);
 });

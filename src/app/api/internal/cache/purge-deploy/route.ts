@@ -1,12 +1,9 @@
-import { timingSafeEqual } from 'node:crypto';
 import { readFile, rename, unlink } from 'node:fs/promises';
 import { NextRequest, NextResponse } from 'next/server';
-import { collectDeployCacheImpact, type DeployCacheCatalog } from '@/lib/cache-impact';
+import { collectDeployCacheImpact } from '@/lib/cache-impact';
+import { isAuthorizedInternalCacheRequest } from '@/lib/internal-cache-auth';
 import { executeDeployCacheImpact } from '@/services/cache-refresh';
-import { getPostList } from '@/services/post';
-import { getAllTags } from '@/services/tag';
-import { getAllCategories } from '@/services/category';
-import { getCollectionList } from '@/services/collection';
+import { getDeployCacheCatalog } from '@/services/deploy-cache';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,35 +20,8 @@ interface DeployPurgeManifest {
 const MANIFEST_PATH =
   process.env.CDN_PURGE_MANIFEST_PATH || '/app/.cdn-purge/pending.json';
 
-function isAuthorized(request: NextRequest): boolean {
-  const host = request.headers.get('host')?.split(':')[0]?.toLowerCase();
-  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') return false;
-  const expected = process.env.CDN_PURGE_SECRET;
-  const actual = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  if (!expected || !actual) return false;
-  const expectedBuffer = Buffer.from(expected);
-  const actualBuffer = Buffer.from(actual);
-  return expectedBuffer.length === actualBuffer.length &&
-    timingSafeEqual(expectedBuffer, actualBuffer);
-}
-
-async function getDeployCatalog(): Promise<DeployCacheCatalog> {
-  const [posts, tags, categories, collections] = await Promise.all([
-    getPostList({ pageNum: 1, pageSize: 10_000, hide: '0' }),
-    getAllTags(),
-    getAllCategories(),
-    getCollectionList({ pageNum: 1, pageSize: 1_000, status: 1, indexableOnly: true }),
-  ]);
-  return {
-    postPaths: posts.record.map((post) => post.path).filter((path): path is string => Boolean(path)),
-    tagNames: tags.map(([tag]) => tag),
-    categoryNames: categories.map(([category]) => category),
-    collectionSlugs: collections.record.map((collection) => collection.slug),
-  };
-}
-
 export async function POST(request: NextRequest) {
-  if (!isAuthorized(request)) {
+  if (!isAuthorizedInternalCacheRequest(request)) {
     return NextResponse.json({ status: false, message: '未授权' }, { status: 401 });
   }
 
@@ -69,15 +39,11 @@ export async function POST(request: NextRequest) {
 
   try {
     const manifest = JSON.parse(await readFile(processingPath, 'utf8')) as DeployPurgeManifest;
-    const catalog = await getDeployCatalog();
+    const catalog = manifest.fullSite
+      ? { postPaths: [], tagNames: [], categoryNames: [], collectionSlugs: [] }
+      : await getDeployCacheCatalog();
     const plan = collectDeployCacheImpact(manifest.changedFiles || [], catalog);
-    if (manifest.fullSite) {
-      plan.cdnFullSite = true;
-      if (!plan.cdnPagePaths.includes('/')) plan.cdnPagePaths.push('/');
-      if (!plan.warmupTargets.some((target) => target.path === '/')) {
-        plan.warmupTargets.push({ path: '/', verifyRenderMarker: true });
-      }
-    }
+    if (manifest.fullSite) plan.cdnFullSite = true;
     await executeDeployCacheImpact(plan);
     console.info('[部署CDN刷新] 清单消费完成', {
       commit: manifest.commit,

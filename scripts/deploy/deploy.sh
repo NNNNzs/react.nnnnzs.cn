@@ -94,6 +94,16 @@ pull_image() {
     docker_pull_with_retry "${IMAGE_NAME}:latest" 3 10
 }
 
+# 在切换前给当前镜像保留专用标签，避免清理镜像时丢失回滚目标。
+retain_previous_image() {
+    local current next
+    current=$(docker inspect --format '{{.Image}}' "$CONTAINER_NAME" 2>/dev/null || true)
+    next=$(docker image inspect --format '{{.Id}}' "${IMAGE_NAME}:latest")
+    if [ -n "$current" ] && [ "$current" != "$next" ]; then
+        docker tag "$current" "${IMAGE_NAME}:previous"
+    fi
+}
+
 # 停止旧容器
 stop_old() {
     print_info "停止旧容器..."
@@ -216,35 +226,12 @@ prepare_cdn_manifest() {
     rm -f "$DIFF_FILE"
 }
 
-# 新容器健康后触发应用内统一 CDN 刷新服务
-consume_cdn_manifest() {
-    if [ ! -f ".cdn-purge/pending.json" ]; then
-        print_info "📋 没有待消费的 CDN 刷新清单"
-        return
-    fi
-    if ! docker ps | grep -q "$CONTAINER_NAME"; then
-        print_warn "⚠️  容器未运行，跳过 CDN 清单消费"
-        return
-    fi
-
-    print_info "刷新 CDN 缓存..."
-    docker exec "$CONTAINER_NAME" node -e '
-      const secret = process.env.CDN_PURGE_SECRET;
-      if (!secret) {
-        console.warn("CDN_PURGE_SECRET 未配置，跳过部署 CDN 刷新");
-        process.exit(0);
-      }
-      fetch("http://127.0.0.1:" + (process.env.PORT || "3000") + "/api/internal/cache/purge-deploy", {
-        method: "POST",
-        headers: { Authorization: "Bearer " + secret }
-      }).then(async (response) => {
-        const body = await response.text();
-        if (!response.ok) throw new Error("HTTP " + response.status + ": " + body);
-        console.log(body);
-      }).catch((error) => {
-        console.warn("部署 CDN 刷新失败，不影响部署结果:", error.message);
-      });
-    ' || true
+# 通过标准输入传递脚本，也能调用不带预热入口的旧镜像的 CDN 清单接口。
+run_cache_after_deploy() {
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    docker exec -i "$CONTAINER_NAME" node --input-type=commonjs - "$@" \
+        < "${script_dir}/../cache-after-deploy.cjs" || print_warn "部署缓存任务未执行"
 }
 
 # 清理旧镜像
@@ -288,23 +275,31 @@ check_status() {
 rollback() {
     print_warn "开始回滚..."
     
-    # 获取上一个镜像版本
-    PREVIOUS_IMAGE=$(docker images $IMAGE_NAME --format "{{.Tag}}" | grep -v "latest" | head -n 1)
-    
-    if [ -z "$PREVIOUS_IMAGE" ]; then
+    if ! docker image inspect "${IMAGE_NAME}:previous" >/dev/null 2>&1; then
         print_error "没有找到可以回滚的版本"
         exit 1
     fi
     
-    print_info "回滚到版本: $PREVIOUS_IMAGE"
-    
-    # 停止当前容器
-    docker-compose -f $COMPOSE_FILE down
-    
-    # 修改镜像标签并启动
-    export IMAGE_TAG=$PREVIOUS_IMAGE
-    docker-compose -f $COMPOSE_FILE up -d
-    
+    local target current
+    target=$(docker image inspect --format '{{.Id}}' "${IMAGE_NAME}:previous")
+    current=$(docker inspect --format '{{.Image}}' "$CONTAINER_NAME" 2>/dev/null || true)
+    if [ "$target" = "$current" ]; then
+        print_info "正在运行回滚镜像"
+        return
+    fi
+    stop_old
+    IMAGE_TAG=previous docker-compose -f "$COMPOSE_FILE" run --rm --no-deps -T \
+        --entrypoint sh react-nnnnzs-cn -c \
+        'if [ -f ./next-cache-handler.cjs ]; then node ./next-cache-handler.cjs --reset-build; fi'
+    IMAGE_TAG=previous start_new
+    check_status
+    if docker exec "$CONTAINER_NAME" node /app/scripts/purge-cdn.mjs --full-site \
+        --output /app/.cdn-purge/pending.json; then
+        run_cache_after_deploy --purge
+    else
+        print_warn "无法生成回滚 CDN 清单"
+        run_cache_after_deploy
+    fi
     print_info "回滚完成"
 }
 
@@ -354,18 +349,20 @@ main() {
             check_docker
             check_env
             pull_image
+            retain_previous_image
             if prepare_cdn_manifest; then
                 cdn_manifest_ready=1
             else
                 print_warn "⚠️  CDN 清单准备失败，继续部署应用但跳过本次 CDN 刷新"
             fi
             stop_old
-            start_new
+            IMAGE_TAG=latest start_new
             check_status
             if [ "$cdn_manifest_ready" -eq 1 ]; then
-                consume_cdn_manifest
+                run_cache_after_deploy --purge
             else
                 print_warn "⚠️  本次没有可消费的 CDN 清单"
+                run_cache_after_deploy
             fi
             cleanup
             print_info "🎉 部署完成！"
@@ -396,7 +393,6 @@ main() {
             ;;
         rollback)
             rollback
-            check_status
             ;;
         clean|cleanup)
             cleanup

@@ -16,7 +16,8 @@ import {
 } from "@ant-design/icons";
 
 import dayjs from "dayjs";
-import { getPostByPath, getPostList, getPublicPostByTitle } from "@/services/post";
+import { getPostByPath, getPublicPostByTitle } from "@/services/post";
+import { getPostCacheVersion } from "@/lib/post-cache-version";
 
 import { getCollectionsByPostId } from "@/services/collection";
 import PostLikeButton from "./PostLikeButton";
@@ -88,24 +89,11 @@ function encodePathForRedirect(path: string): string {
 }
 
 const getPost = cache(async (path: string, rawTitle: string): Promise<Post | null> => {
-  try {
-    console.log("🔍 获取文章 - 文章路径:", path);
-    const postByPath = await getPostByPath(path);
-    if (postByPath) {
-      return postByPath;
-    }
-
-    const decodedTitle = safelyDecodePath(rawTitle);
-    console.log("🔍 path 查询失败，尝试通过公开标题查询:", rawTitle, 'decode', decodedTitle);
-    const postByTitle = await getPublicPostByTitle(decodedTitle);
-    if (postByTitle) {
-      console.log("✅ 通过 title 查询成功，文章 ID:", postByTitle.id);
-    }
-    return postByTitle;
-  } catch (error) {
-    console.error("❌ 获取文章详情失败:", error);
-    return null;
-  }
+  const post = await getPostByPath(path).catch((error: unknown) => {
+    if (error instanceof URIError) return null;
+    throw error;
+  });
+  return post ?? getPublicPostByTitle(safelyDecodePath(rawTitle));
 });
 
 /**
@@ -232,6 +220,7 @@ export default async function PostDetail({ params }: PageProps) {
           name="post-cache-debug"
           data-post-id={post.id}
           data-post-updated-at={formatShanghaiDateTime(post.updated)}
+          data-post-cache-version={getPostCacheVersion(post)}
         />
         {/* 将文章信息传递给 Header 组件 */}
         <SetCurrentPost post={post} />
@@ -359,24 +348,7 @@ export default async function PostDetail({ params }: PageProps) {
 }
 
 export async function generateStaticParams() {
-  try {
-    const { record } = await getPostList({ pageNum: 1, pageSize: 10000, seo_indexable: true }); // DB 查 path
-
-    return record.map((post) => {
-      const [, year, month, date, title] = post.path!.split("/");
-
-      return {
-        year,
-        month,
-        date,
-        title: title,
-      };
-    });
-  } catch (error) {
-    // 构建时数据库不可达时优雅降级：跳过预渲染，由 ISR 在运行时按需生成
-    console.warn("⚠️ generateStaticParams: 数据库连接失败，跳过预渲染:", error);
-    return [];
-  }
+  return [];
 }
 
 // 使用 ISR (增量静态再生成)，支持按需重新验证
