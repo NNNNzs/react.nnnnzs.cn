@@ -31,6 +31,7 @@ function hasCurrentModelDelegates(client: PrismaClient | undefined): client is P
     && client.contentDraft
     && client.contentDraftSlide
     && client.contentAsset
+    && client.tbPost.fields.slug
     && client.tbAiTemplate
     && client.tbAiTemplateVersion,
   );

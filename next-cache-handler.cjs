@@ -11,7 +11,7 @@ const { toRoute } = require('next/dist/server/lib/to-route');
 const { encodeCacheTag } = require('next/dist/server/lib/encode-cache-tag');
 const { NEXT_CACHE_IMPLICIT_TAG_ID, NEXT_CACHE_TAGS_HEADER } = require('next/dist/lib/constants');
 
-const articlePath = /^\/\d{4}\/\d{1,2}\/\d{1,2}\/[^/]+$/;
+const articlePath = /^\/post\/(?=[a-z0-9-]{1,60}$)(?!\d+$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const articleMarker = /<meta\b[^>]*\bdata-post-id="(\d+)"[^>]*\bdata-post-cache-version="[a-f0-9]{64}"/;
 const stores = new Map();
 const cacheControls = new SharedCacheControls({ routes: {}, dynamicRoutes: {} });

@@ -38,4 +38,17 @@ export async function registerNodeInstrumentation() {
   }
 
   ttsQueue.start();
+
+  // 恢复上次进程退出前尚未生成固定链接的文章。
+  const { postSlugQueue, recoverPendingPostSlugTasks } = await import('@/services/post-slug-job');
+  let pendingPostSlugs = 0;
+  try {
+    pendingPostSlugs = await recoverPendingPostSlugTasks();
+  } catch {
+    console.error('文章固定链接任务恢复失败；文章创建后的新任务仍会正常入队');
+  }
+  postSlugQueue.start();
+  if (pendingPostSlugs > 0) {
+    console.log(`文章固定链接队列恢复: ${pendingPostSlugs} 篇待处理`);
+  }
 }

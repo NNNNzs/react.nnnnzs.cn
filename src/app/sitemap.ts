@@ -3,6 +3,7 @@ import { getPrisma } from '@/lib/prisma';
 import { getSiteUrl } from '@/lib/site-url';
 import { meetsSeoAggregateThreshold } from '@/lib/seo-content';
 import { INDEXABLE_POST_WHERE } from '@/lib/post-visibility';
+import { getPostPublicPath } from '@/lib/post-path';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +13,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [posts, collections] = await Promise.all([
     prisma.tbPost.findMany({
       where: INDEXABLE_POST_WHERE,
-      select: { path: true, date: true, updated: true },
+      select: { path: true, slug: true, date: true, updated: true },
       orderBy: { date: 'desc' },
     }),
     prisma.tbCollection.findMany({
@@ -39,9 +40,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   const postPages: MetadataRoute.Sitemap = posts
-    .filter((post) => Boolean(post.path))
+    .filter((post) => Boolean(getPostPublicPath(post)))
     .map((post) => ({
-      url: `${baseUrl}${post.path}`,
+      url: `${baseUrl}${getPostPublicPath(post)}`,
       lastModified: post.updated || post.date || undefined,
       changeFrequency: 'monthly' as const,
       priority: 0.9,

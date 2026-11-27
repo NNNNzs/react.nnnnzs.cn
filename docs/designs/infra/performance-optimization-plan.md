@@ -43,7 +43,7 @@
 | AITextProcessor | `src/components/AITextProcessor/index.tsx` | P1 | 中 |
 | HomePageClient | `src/components/HomePageClient.tsx` | P0 | 高 |
 | Banner | `src/components/Banner.tsx` | P1 | 中 |
-| PostVisitorTracker | `src/app/[year]/[month]/[date]/[title]/PostVisitorTracker.tsx` | P1 | 中 |
+| PostVisitorTracker | `src/app/post/[slug]/PostVisitorTracker.tsx` | P1 | 中 |
 
 **实施示例**：
 ```tsx

@@ -27,6 +27,8 @@ import { fetchAndProcessStream } from "@/lib/stream";
 import MarkdownPreview from "@/components/MarkdownPreview";
 import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { getSeoQualityRisks } from "@/lib/seo-content";
+import { isPostSlug, POST_SLUG_ERROR, POST_SLUG_MAX_LENGTH, postPath } from "@/lib/post-path";
+import { getSiteUrl } from "@/lib/site-url";
 
 export default function EditPostPage() {
   const router = useRouter();
@@ -51,6 +53,7 @@ export default function EditPostPage() {
   const isNewPost = params.id === "new";
   const { isMobile } = useBreakpoint();
   const watchedTitle = Form.useWatch("title", form);
+  const watchedSlug = Form.useWatch<string>("slug", form);
   const watchedDescription = Form.useWatch("description", form);
   const watchedCategory = Form.useWatch("category", form);
   const watchedTags = Form.useWatch("tags", form);
@@ -156,7 +159,7 @@ export default function EditPostPage() {
   const handleSubmit = useCallback(async () => {
     try {
       // 验证必填字段（标题和内容）
-      await form.validateFields(["title", "content"]);
+      await form.validateFields(isNewPost ? ["title", "content", "slug"] : ["title", "content"]);
 
       // 获取所有表单字段值（包括抽屉里的字段）
       const values = form.getFieldsValue();
@@ -195,6 +198,7 @@ export default function EditPostPage() {
       }
 
       if (isNewPost) {
+        postData.slug = values.slug?.trim() || undefined;
         const response = await axios.post("/api/post/create", postData);
         if (response.data.status) {
           const newId = response.data.data.id;
@@ -277,6 +281,11 @@ export default function EditPostPage() {
       }
     } catch (error: unknown) {
       if (error && typeof error === "object" && "errorFields" in error) {
+        return;
+      }
+      if (isNewPost && axios.isAxiosError<{ message?: string }>(error) && error.response?.status === 409) {
+        setSettingsDrawerOpen(true);
+        form.setFields([{ name: "slug", errors: [error.response.data?.message || "此链接名称已被使用"] }]);
         return;
       }
       console.error("操作失败:", error);
@@ -398,7 +407,7 @@ export default function EditPostPage() {
           collection_ids: [],
         }}
       >
-        {post?.is_delete !== 0 && (
+        {post && post.is_delete !== 0 && (
           <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 md:px-6">
             当前文章仍在回收站。保存只保留编辑内容，不会恢复文章、更新向量或刷新公开缓存；请从文章管理页单独恢复。
           </div>
@@ -546,6 +555,7 @@ export default function EditPostPage() {
           placement="right"
           width={400}
           open={settingsDrawerOpen}
+          forceRender
           onClose={() => setSettingsDrawerOpen(false)}
           styles={{
             body: { padding: 24 },
@@ -558,6 +568,29 @@ export default function EditPostPage() {
               <h4 className="text-sm font-semibold text-neutral-500 mb-3 uppercase tracking-wide">
                 元信息
               </h4>
+
+              {isNewPost ? (
+                <Form.Item
+                  label="固定链接"
+                  name="slug"
+                  rules={[{ validator: async (_, value?: string) => {
+                    const slug = value?.trim();
+                    if (slug && !isPostSlug(slug)) throw new Error(POST_SLUG_ERROR);
+                  } }]}
+                  extra={(
+                    <div>
+                      {watchedSlug?.trim() && <div className="break-all">{getSiteUrl()}{postPath(watchedSlug.trim())}</div>}
+                      <div>留空时先保存文章，后台再由 AI 生成英文链接；保存过程不等待模型。</div>
+                    </div>
+                  )}
+                >
+                  <Input maxLength={POST_SLUG_MAX_LENGTH} placeholder="英文链接，例如 nextjs-cache；留空由 AI 生成" />
+                </Form.Item>
+              ) : post?.path ? (
+                <Form.Item label="固定链接">
+                  <Input value={`${getSiteUrl()}${post.path}`} readOnly />
+                </Form.Item>
+              ) : null}
 
               <Form.Item label="描述" name="description">
                 <Input.TextArea

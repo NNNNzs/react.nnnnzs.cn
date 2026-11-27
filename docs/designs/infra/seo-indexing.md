@@ -72,7 +72,7 @@ GET /api/post/seo-audit?pageNum=1&pageSize=20&grade=C&seo_indexable=false&hide=0
 | 关于、联系、隐私政策、免责声明与服务条款、通知策略 | 始终 index | self-canonical |
 | 登录、授权、绑定、通知、聊天、创作、预览、后台 | `noindex, nofollow, noarchive, nocache` | 不参与 sitemap |
 
-旧标题路径只能回退查询 `hide='0' AND is_delete=0` 的文章。命中后永久跳转到正式路径，隐藏或删除文章不能通过标题回退公开。
+历史日期路径通过文章表上的原地址与已登记别名解析。已分配 slug 的公开文章返回 308；待回填的公开文章继续在日期页展示。[文章固定链接与旧地址迁移](../features/article-permalinks.md)
 
 ## Sitemap 与 robots
 

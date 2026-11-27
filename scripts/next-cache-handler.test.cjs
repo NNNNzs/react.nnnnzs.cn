@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 
-const route = '/2026/07/31/中文文章';
+const route = '/post/zhong-wen-wen-zhang';
 const childScript = `
   const assert = require('node:assert/strict');
   const fs = require('node:fs/promises');

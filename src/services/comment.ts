@@ -2,6 +2,7 @@
  * 评论服务
  */
 
+import { getPostPublicPath } from "@/lib/post-path";
 import { getPrisma } from '@/lib/prisma';
 import type { CommentTreeNode, CreateCommentRequest, UserInfoForComment } from '@/dto/comment.dto';
 import type { TbUser, TbComment } from '@/generated/prisma-client/client';
@@ -170,7 +171,7 @@ export async function createComment(
   const result = await prisma.$transaction(async (tx) => {
     const post = await tx.tbPost.findUnique({
       where: { id: data.postId },
-      select: { id: true, title: true, path: true, created_by: true },
+      select: { id: true, title: true, path: true, slug: true, created_by: true },
     });
     if (!post) throw new Error('文章不存在');
 
@@ -205,7 +206,7 @@ export async function createComment(
           select: { id: true, mail: true, notification_settings: true },
         })
       : [];
-    const targetUrl = post.path || `/post/${post.id}`;
+    const targetUrl = getPostPublicPath(post) || `/post/${post.id}`;
     const preview = truncateNotificationPreview(comment.content);
     const deliveries: Array<{
       notificationId: number;

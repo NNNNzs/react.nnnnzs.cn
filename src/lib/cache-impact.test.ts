@@ -244,6 +244,13 @@ test('deploy mapping handles route families, static assets and full-site fallbac
   const family = collectDeployCacheImpact(['src/app/[year]/[month]/[date]/[title]/page.tsx'], catalog);
   assert.deepEqual(family.cdnPagePaths, catalog.postPaths);
 
+  const migration = collectDeployCacheImpact(['src/proxy.ts'], {
+    ...catalog, postPaths: ['/post/post'], legacyPostPaths: catalog.postPaths,
+  });
+  for (const path of ['/post/post', ...catalog.postPaths, '/', '/rss.xml', '/sitemap.xml', '/collections/series']) {
+    assert.ok(migration.cdnPagePaths.includes(path));
+  }
+
   const fallback = collectDeployCacheImpact(['src/components/SharedPublicShell.tsx'], catalog);
   assert.equal(fallback.cdnFullSite, true);
   assert.ok(fallback.cdnPagePaths.includes('/'));

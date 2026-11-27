@@ -15,6 +15,7 @@ Codex-first Agent Skills live in `.agents/skills/` and are committed as the shar
 ## 功能规划
 
 - [全站访客与访问统计](docs/designs/features/visitor-analytics.md)：GA4 累计 PV/UV、访问会话、后台看板、只读凭据与配置初始化。
+- [文章固定链接与旧地址迁移](docs/designs/features/article-permalinks.md)：英文或拼音短链接、历史地址 308 重定向与 SEO 切换。
 
 ## Blender MCP
 

@@ -5,11 +5,12 @@
  * 文章筛选条件与 sitemap 保持一致，仅输出公开且未删除的文章。
  */
 
+import { getPostPublicPath } from "@/lib/post-path";
 import { Feed } from 'feed';
 import { getPrisma } from '@/lib/prisma';
 import { INDEXABLE_POST_WHERE } from '@/lib/post-visibility';
+import { getRssBaseUrl, getRssPostUrl } from '@/lib/rss-post-url';
 
-const DEFAULT_SITE_URL = 'https://www.nnnnzs.cn';
 const SITE_NAME = process.env.NEXT_PUBLIC_SITE_NAME || 'NNNNzs';
 const SITE_DESCRIPTION = 'Neon Nomad Navigating Night Zones';
 
@@ -22,14 +23,6 @@ const RSS_AUTHOR_EMAIL = process.env.RSS_AUTHOR_EMAIL?.trim();
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-function getBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL || DEFAULT_SITE_URL).replace(/\/$/, '');
-}
-
-function getArticleUrl(baseUrl: string, path: string): string {
-  return `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
-}
-
 function parseCategories(category: string | null, tags: string | null) {
   const names = [category, ...(tags?.split(',') || [])]
     .map((name) => name?.trim())
@@ -39,7 +32,7 @@ function parseCategories(category: string | null, tags: string | null) {
 }
 
 export async function GET() {
-  const baseUrl = getBaseUrl();
+  const baseUrl = getRssBaseUrl();
   const feedUrl = `${baseUrl}/rss.xml`;
   const prisma = await getPrisma();
 
@@ -47,6 +40,8 @@ export async function GET() {
     where: INDEXABLE_POST_WHERE,
     select: {
       path: true,
+      slug: true,
+      rss_guid: true,
       title: true,
       description: true,
       category: true,
@@ -100,12 +95,13 @@ export async function GET() {
       continue;
     }
 
-    const articleUrl = getArticleUrl(baseUrl, post.path);
+    const articleUrl = getRssPostUrl(baseUrl, getPostPublicPath(post));
+    const guid = post.rss_guid ?? articleUrl;
 
     feed.addItem({
       title: post.title,
-      id: articleUrl,
-      guid: articleUrl,
+      id: guid,
+      guid,
       link: articleUrl,
       description: post.description || undefined,
       date: post.updated || post.date || new Date(),

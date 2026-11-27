@@ -6,7 +6,7 @@ import type {
   SerializedPost,
   BatchPostSeoIndexingResult,
 } from '@/dto/post.dto';
-import { TbPost } from '@/generated/prisma-client/client';
+import { Prisma, type TbPost } from '@/generated/prisma-client/client';
 import dayjs from 'dayjs';
 import { createPostVersion } from '@/services/post-version';
 import { queueEmbedPost } from '@/services/embedding';
@@ -14,7 +14,11 @@ import { detectChanges } from '@/services/entity-change-detector';
 import { createChangeLogs } from '@/services/entity-change-log';
 import { EntityType } from '@/types/entity-change';
 import { refreshCollectionArticleCountsForPost } from '@/services/collection-count';
-import { INDEXABLE_POST_WHERE } from '@/lib/post-visibility';
+import { INDEXABLE_POST_WHERE, PUBLIC_POST_WHERE } from '@/lib/post-visibility';
+import { decodePostPath, getPostPublicPath, isPostPermalink, isPostSlug, postPath, POST_PATH_PREFIX, POST_SLUG_ERROR, resolvePostPath, splitPostPath } from '@/lib/post-path';
+import { findPublicLegacyPost } from './post-permalink';
+import { numberedPostSlug, suggestPostSlug } from '@/lib/post-slug';
+import { queuePostSlugGeneration } from '@/services/post-slug-job';
 
 /**
  * 将字符串标签转换为数组
@@ -39,14 +43,20 @@ function parseTagsString(tags: string | null | undefined): string[] {
  * - date/updated: 转换为 ISO 字符串格式，便于 JSON 序列化
  */
 export function serializePost(post: TbPost): SerializedPost {
-  return {
+  const result: SerializedPost & Partial<Pick<TbPost, 'rss_guid' | 'legacy_paths' | 'slug' | 'slug_pending'>> = {
     ...post,
+    path: getPostPublicPath(post),
     // 手动将字符串转换为数组
     tags: parseTagsString(post.tags),
     // 日期字段转换为 ISO 字符串
     date: post.date ? new Date(post.date).toISOString() : null,
     updated: post.updated ? new Date(post.updated).toISOString() : null,
   };
+  delete result.rss_guid;
+  delete result.legacy_paths;
+  delete result.slug;
+  delete result.slug_pending;
+  return result;
 }
 
 /**
@@ -58,47 +68,6 @@ export async function getPublicPostCount(): Promise<number> {
   return prisma.tbPost.count({
     where: INDEXABLE_POST_WHERE,
   });
-}
-
-/**
- * 生成 URL 安全的 slug
- *
- * 参考 RFC3986:
- * - 非保留字符: a-z A-Z 0-9 - . _ ~ (无需编码)
- * - 保留字符有特殊含义，在 slug 中应避免
- *
- * 转换规则:
- * - 空格 → -
- * - + → -
- * - 其他保留字符 (#, ?, /, &, = 等) → -
- * - 多个连续 - → 单个 -
- * - 首尾 - → 去除
- */
-function generateSlug(title: string): string {
-  return title
-    .trim()
-    // 空格和特殊字符替换为连字符
-    .replace(/[\s+#?/&=,;!$'()*\[\]@]+/g, '-')
-    // 中文标点替换为连字符
-    .replace(/[，；！？：""''（）【】《》]+/g, '-')
-    // 冒号替换为连字符（中文冒号和英文冒号）
-    .replace(/[:：]+/g, '-')
-    // 多个连字符合并为单个
-    .replace(/-+/g, '-')
-    // 去除首尾连字符
-    .replace(/^-+|-+$/g, '');
-}
-
-/**
- * 生成文章路径
- */
-function genPath(title: string, date: Date | string): string {
-  const dateObj = dayjs(date);
-  const year = dateObj.format('YYYY');
-  const month = dateObj.format('MM');
-  const day = dateObj.format('DD');
-  const slug = generateSlug(title);
-  return `/${year}/${month}/${day}/${slug}`;
 }
 
 /**
@@ -165,6 +134,7 @@ export async function getPostList(params: QueryCondition): Promise<PageQueryRes<
       select: {
         id: true,
         path: true,
+        slug: true,
         title: true,
         category: true,
         tags: true,
@@ -200,38 +170,41 @@ export async function getPostList(params: QueryCondition): Promise<PageQueryRes<
   };
 }
 
-/**
- * 判断路径是否为 URL 编码格式
- * 包含 % 且后面跟两位十六进制字符的视为编码格式
- */
-function isEncodedPath(path: string): boolean {
-  return /%[0-9A-Fa-f]{2}/.test(path);
-}
-
-/**
- * 根据路径获取文章
- * 兼容处理编码和未编码的路径（SEO 收录可能是任一格式）
- */
-export async function getPostByPath(path: string): Promise<SerializedPost | null> {
-  // 统一解码：如果是编码格式则解码，否则直接使用
-  const normalizedPath = isEncodedPath(path) ? decodeURIComponent(path) : path;
-
-  if (normalizedPath !== path) {
-    console.log('🔍 获取文章详情 - 解码路径:', path, '->', normalizedPath);
-  } else {
-    console.log('🔍 获取文章详情 - 路径:', normalizedPath);
+async function getPublicPostAtPath(path: string): Promise<SerializedPost | null> {
+  const prisma = await getPrisma();
+  if (isPostPermalink(path)) {
+    const slug = path.slice(POST_PATH_PREFIX.length);
+    const post = await prisma.tbPost.findUnique({ where: { slug, ...PUBLIC_POST_WHERE } });
+    if (post?.slug === slug) return serializePost(post);
   }
 
-  const prisma = await getPrisma();
-  const post = await prisma.tbPost.findFirst({
-    where: {
-      path: normalizedPath,
-      is_delete: 0,
-      hide: '0', // 只查询显示的文章
-    },
-  });
-
+  const legacy = await findPublicLegacyPost(path);
+  if (!legacy) return null;
+  const post = await prisma.tbPost.findUnique({ where: { id: legacy.id, ...PUBLIC_POST_WHERE } });
   return post ? serializePost(post) : null;
+}
+
+/** 路由参数已由 Next.js 逐段解码。 */
+export async function getPostByPathSegments(segments: readonly string[]): Promise<SerializedPost | null> {
+  const path = resolvePostPath(segments);
+  return path ? getPublicPostAtPath(path) : null;
+}
+
+/** 详情 API 的 path 值兼容编码过的 URL 和旧数据库中的原始路径。 */
+export async function getPostByPath(path: string): Promise<SerializedPost | null> {
+  const encoded = resolvePostPath(decodePostPath(path));
+  const raw = resolvePostPath(splitPostPath(path));
+  if (!encoded || !raw || encoded === raw) {
+    const match = encoded ?? raw;
+    return match ? getPublicPostAtPath(match) : null;
+  }
+
+  const [encodedPost, rawPost] = await Promise.all([
+    getPublicPostAtPath(encoded),
+    getPublicPostAtPath(raw),
+  ]);
+  if (encodedPost && rawPost && encodedPost.id !== rawPost.id) return null;
+  return encodedPost ?? rawPost;
 }
 
 /**
@@ -246,22 +219,6 @@ export async function getPostByTitle(title: string): Promise<SerializedPost | nu
     },
   });
   
-  return post ? serializePost(post) : null;
-}
-
-/**
- * 根据标题获取公开文章，仅供公开页面的旧地址兼容跳转使用。
- */
-export async function getPublicPostByTitle(title: string): Promise<SerializedPost | null> {
-  const prisma = await getPrisma();
-  const post = await prisma.tbPost.findFirst({
-    where: {
-      title,
-      hide: '0',
-      is_delete: 0,
-    },
-  });
-
   return post ? serializePost(post) : null;
 }
 
@@ -368,6 +325,73 @@ export async function getArchives(): Promise<Archive[]> {
   return archives;
 }
 
+export class PostSlugError extends Error {
+  constructor(message: string, public readonly status: 400 | 409) {
+    super(message);
+    this.name = 'PostSlugError';
+  }
+}
+
+function createLegacyPostPath(title: string, date: Date | string): string {
+  const datePath = dayjs(date).format('YYYY/MM/DD');
+  const legacySlug = title.trim()
+    .replace(/[\s+#?/&=,;!$'()*\[\]@]+/g, '-')
+    .replace(/[，；！？：""''（）【】《》]+/g, '-')
+    .replace(/[:：]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `/${datePath}/${legacySlug || 'article'}`;
+}
+
+async function createPostWithPath(
+  data: Omit<Prisma.TbPostUncheckedCreateInput, 'path' | 'slug' | 'slug_pending'>,
+  slug: string | null,
+  manual: boolean,
+) {
+  const prisma = await getPrisma();
+  let baseSlug = slug;
+
+  for (let index = 1, retries = 0; ;) {
+    const candidate = baseSlug ? numberedPostSlug(baseSlug, index) : null;
+    const path = candidate ? postPath(candidate) : createLegacyPostPath(data.title || '', data.date || new Date());
+    try {
+      const post = await prisma.$transaction(async (tx) => {
+        const previous = await tx.tbPost.findFirst({
+          where: {
+            OR: [
+              { path },
+              { legacy_paths: { array_contains: path } },
+            ],
+          },
+          select: { id: true },
+        });
+        return previous ? null : tx.tbPost.create({
+          data: { ...data, path, slug: candidate, slug_pending: !manual },
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      if (post) return post;
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError)) throw error;
+      if (error.code === 'P2034' && retries < 2) {
+        // 事务冲突后重新检查当前名称及历史别名的占用。
+        retries++;
+        continue;
+      }
+      if (error.code !== 'P2002') throw error;
+    }
+    if (manual) throw new PostSlugError('此链接名称已被使用，请换一个名称', 409);
+    if (!baseSlug) {
+      // 日期链接冲突时用本地拼音短链临时承接，AI 任务仍会异步生成最终链接。
+      baseSlug = suggestPostSlug(data.title || '');
+      index = 1;
+      retries = 0;
+      continue;
+    }
+    index++;
+    retries = 0;
+  }
+}
+
 /**
  * 创建文章
  * 
@@ -375,14 +399,13 @@ export async function getArchives(): Promise<Archive[]> {
  * - tags: 接收数组或字符串，手动转换为逗号分隔的字符串存储
  * - date/updated: 接收 Date 对象
  */
-export async function createPost(data: Partial<TbPost>): Promise<SerializedPost> {
+export async function createPost(data: Partial<Omit<TbPost, 'tags'>> & { tags?: string | string[] | null }): Promise<SerializedPost> {
+  const manualSlug = data.slug?.trim();
+  if (manualSlug && !isPostSlug(manualSlug)) throw new PostSlugError(POST_SLUG_ERROR, 400);
   const now = new Date();
   
   // 处理日期：统一转换为 Date 对象
   const dateValue = data.date ? new Date(data.date) : now;
-  
-  // 生成 path
-  const path = genPath(data.title || '', dateValue);
   
   // 生成或使用提供的 cover
   const cover = data.cover || genCover(dateValue);
@@ -409,34 +432,28 @@ export async function createPost(data: Partial<TbPost>): Promise<SerializedPost>
     }
   }
 
-  const prisma = await getPrisma();
-  
-  // 创建文章
-  const result = await prisma.tbPost.create({
-    data: {
-      title: data.title || null,
-      category: data.category || null,
-      tags: tagsString,
-      path,
-      cover,
-      layout: data.layout || null,
-      content: data.content || '', // content 字段不允许为 null
-      description: data.description || null,
-      date: dateValue,
-      updated: now,
-      hide: data.hide || '0',
-      is_delete: 0,
-      // 隐藏文章会返回 404，不能同时保留搜索引擎索引许可。
-      seo_indexable: data.hide === '1' ? false : data.seo_indexable ?? true,
-      visitors: 0,
-      likes: 0,
-      // 创建人：允许上层传入，默认为空
-      created_by: data.created_by ?? null,
-      // RAG 状态初始化
-      rag_status: 'pending',
-      rag_error: null,
-    },
-  });
+  const result = await createPostWithPath({
+    title: data.title || null,
+    category: data.category || null,
+    tags: tagsString,
+    cover,
+    layout: data.layout || null,
+    content: data.content || '', // content 字段不允许为 null
+    description: data.description || null,
+    date: dateValue,
+    updated: now,
+    hide: data.hide || '0',
+    is_delete: 0,
+    // 隐藏文章会返回 404，不能同时保留搜索引擎索引许可。
+    seo_indexable: data.hide === '1' ? false : data.seo_indexable ?? true,
+    visitors: 0,
+    likes: 0,
+    // 创建人：允许上层传入，默认为空
+    created_by: data.created_by ?? null,
+    // RAG 状态初始化
+    rag_status: 'pending',
+    rag_error: null,
+  }, manualSlug || null, Boolean(manualSlug));
 
   const changes = detectChanges(EntityType.POST, {}, result as unknown as Record<string, unknown>);
   if (changes.length > 0) {
@@ -467,6 +484,11 @@ export async function createPost(data: Partial<TbPost>): Promise<SerializedPost>
         console.error(`❌ 添加文章 ${result.id} 到向量化队列失败:`, error);
       }
     })();
+  }
+
+  // 固定链接生成在后台执行；失败不会影响文章保存，slug_pending 会在下次启动时恢复任务。
+  if (!manualSlug && result.slug_pending) {
+    queuePostSlugGeneration({ postId: result.id, title: result.title || '' });
   }
 
   return serializePost(result);
@@ -542,13 +564,7 @@ export async function updatePost(
     });
   }
 
-  // 标题或发布日期变化都会改变公开 URL。
-  if (data.title || data.date !== undefined) {
-    const dateForPath = (updateData.date as Date) || existingPost.date;
-    const titleForPath = data.title || existingPost.title || '';
-    updateData.path = genPath(titleForPath, dateForPath);
-    if (data.title) updateData.title = data.title;
-  }
+  if (data.title) updateData.title = data.title;
 
   // 处理 cover 字段
   // - undefined: 不传该字段，不更新 cover（保持原值）

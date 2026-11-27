@@ -6,6 +6,7 @@
  * 2. 后台模式: ?pageNum=1&pageSize=20 获取所有评论的分页列表（平铺）
  */
 
+import { getPostPublicPath } from "@/lib/post-path";
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { getCommentList } from '@/services/comment';
@@ -96,6 +97,7 @@ export async function GET(request: NextRequest) {
               id: true,
               title: true,
               path: true,
+              slug: true,
             },
           },
           user: {
@@ -125,7 +127,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       successResponse({
-        record: comments,
+        record: comments.map(({ post: { slug, ...post }, ...comment }) => ({
+          ...comment,
+          post: { ...post, path: getPostPublicPath({ ...post, slug }) },
+        })),
         total,
         pageNum: currentPage,
         pageSize: currentPageSize,

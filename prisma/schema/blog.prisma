@@ -2,6 +2,10 @@
 model TbPost {
   id                  Int       @id @default(autoincrement())
   path                String   @db.VarChar(255)
+  slug                String?  @unique @db.VarChar(60)
+  slug_pending        Boolean  @default(false)
+  legacy_paths        Json?
+  rss_guid            String?  @db.Text
   title               String?   @db.VarChar(255)
   category            String?   @db.VarChar(255)
   tags                String?   @db.VarChar(255) // 逗号分隔的标签字符串

@@ -30,6 +30,7 @@
 ### 博客与互动
 
 - `TbPost` 使用 `Int` 自增主键，通过 `created_by` 关联 `TbUser`。
+- `TbPost.path` 保留历史文章原地址，`TbPost.slug` 唯一并生成正式短链接。`TbPost.legacy_paths` 保存已确认的历史别名。
 - 向量化状态位于 `TbPost.rag_status`、`rag_error`、`rag_updated_at`。
 - 合集与文章通过 `TbCollectionPost` 多对多关联，`[collection_id, post_id]` 唯一。
 - 评论回复使用 `TbComment.parent_id` 自关联。

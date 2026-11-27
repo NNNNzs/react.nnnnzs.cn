@@ -4,6 +4,7 @@
  * 支持时间范围、排序、标签筛选等多种查询方式
  */
 
+import { getPostPublicPath } from "@/lib/post-path";
 import { NextRequest, NextResponse } from 'next/server';
 import { getPrisma } from '@/lib/prisma';
 import { INDEXABLE_POST_WHERE } from '@/lib/post-visibility';
@@ -147,6 +148,7 @@ export async function GET(request: NextRequest) {
           id: true,
           title: true,
           path: true,
+          slug: true,
           description: true,
           date: true,
           updated: true,
@@ -161,8 +163,9 @@ export async function GET(request: NextRequest) {
     ]);
 
     // 手动序列化结果
-    const results = posts.map((post) => ({
+    const results = posts.map(({ slug, ...post }) => ({
       ...post,
+      path: getPostPublicPath({ ...post, slug }),
       tags: parseTagsString(post.tags),
       date: post.date ? post.date.toISOString() : null,
       updated: post.updated ? post.updated.toISOString() : null,

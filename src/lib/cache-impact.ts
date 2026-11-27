@@ -55,6 +55,7 @@ export interface CollectionEntityCacheImpactContext {
 
 export interface DeployCacheCatalog {
   postPaths: string[];
+  legacyPostPaths?: string[];
   tagNames: string[];
   categoryNames: string[];
   collectionSlugs: string[];
@@ -501,8 +502,21 @@ export function collectDeployCacheImpact(
       continue;
     }
 
-    if (file.startsWith('src/app/[year]/') || file.includes('ArticleInCollectionItem')) {
+    if (file === 'src/proxy.ts' || file === 'src/services/post-permalink.ts') {
+      for (const path of Object.values(PUBLIC_PAGE_PATHS)) paths.add(path);
+      for (const path of catalog.legacyPostPaths ?? []) paths.add(path);
       for (const path of catalog.postPaths) paths.add(path);
+      addFamily('/tags', catalog.tagNames);
+      addFamily('/categories', catalog.categoryNames);
+      addFamily('/collections', catalog.collectionSlugs);
+      continue;
+    }
+    if (file.startsWith('src/app/[year]/') || file.startsWith('src/app/post/[slug]/') ||
+        file === 'src/lib/post-path.ts' || file.includes('ArticleInCollectionItem')) {
+      for (const path of catalog.postPaths) paths.add(path);
+      if (file.startsWith('src/lib/post-')) {
+        for (const path of catalog.legacyPostPaths ?? []) paths.add(path);
+      }
       continue;
     }
     if (file.startsWith('src/app/tags/') || file.includes('PostListItem')) {

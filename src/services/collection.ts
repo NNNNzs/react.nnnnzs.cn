@@ -3,6 +3,7 @@
  * 参考 docs/blog-collection-design.md
  */
 
+import { getPostPublicPath } from "@/lib/post-path";
 import { getPrisma } from '@/lib/prisma';
 import {
   SerializedCollection,
@@ -130,6 +131,7 @@ export async function getCollectionShowcaseList(articleLimit = 11): Promise<Coll
               id: true,
               title: true,
               path: true,
+              slug: true,
               date: true,
               updated: true,
             },
@@ -151,7 +153,7 @@ export async function getCollectionShowcaseList(articleLimit = 11): Promise<Coll
     articles: collectionPosts.map(({ post, sort_order }) => ({
       id: post.id,
       title: post.title,
-      path: post.path,
+      path: getPostPublicPath(post),
       date: post.date?.toISOString() || null,
       updated: post.updated?.toISOString() || null,
       sort_order,
@@ -182,6 +184,7 @@ async function getCollectionDetail(
               id: true,
               title: true,
               path: true,
+              slug: true,
               description: true,
               cover: true,
               date: true,
@@ -297,6 +300,7 @@ export async function getCollectionArticlesForManagement(
               id: true,
               title: true,
               path: true,
+              slug: true,
               description: true,
               cover: true,
               date: true,
@@ -490,7 +494,7 @@ export async function addPostsToCollection(
     const currentPosts = await prisma.tbCollectionPost.findMany({
       where: { collection_id: collectionId },
       select: {
-        post: { select: { id: true, title: true, path: true } },
+        post: { select: { id: true, title: true, path: true, slug: true } },
       },
       orderBy: [{ sort_order: 'desc' }, { id: 'desc' }],
     });
@@ -498,7 +502,7 @@ export async function addPostsToCollection(
     const currentPostSnapshots = currentPosts.map(({ post }) => ({
       id: post.id,
       title: post.title,
-      path: post.path,
+      path: getPostPublicPath(post),
     }));
     const addedPostIdSet = new Set(result.addedPostIds);
 
@@ -560,7 +564,7 @@ export async function removePostsFromCollection(
     const currentPosts = await prisma.tbCollectionPost.findMany({
       where: { collection_id: collectionId },
       select: {
-        post: { select: { id: true, title: true, path: true } },
+        post: { select: { id: true, title: true, path: true, slug: true } },
       },
       orderBy: [{ sort_order: 'desc' }, { id: 'desc' }],
     });
@@ -568,18 +572,18 @@ export async function removePostsFromCollection(
     const currentPostSnapshots = currentPosts.map(({ post }) => ({
       id: post.id,
       title: post.title,
-      path: post.path,
+      path: getPostPublicPath(post),
     }));
     const removedPosts = await prisma.tbPost.findMany({
       where: { id: { in: removedPostIds } },
-      select: { id: true, title: true, path: true },
+      select: { id: true, title: true, path: true, slug: true },
     });
 
     // 保存文章标题和路径快照，便于历史记录直接说明具体文章。
     const changes = [{
       fieldName: 'posts' as const,
       displayName: '关联文章',
-      oldValue: [...currentPostSnapshots, ...removedPosts],
+      oldValue: [...currentPostSnapshots, ...removedPosts.map((post) => ({ id: post.id, title: post.title, path: getPostPublicPath(post) }))],
       newValue: currentPostSnapshots,
       valueType: ValueType.ARRAY,
     }];

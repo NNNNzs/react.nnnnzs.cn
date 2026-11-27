@@ -10,7 +10,7 @@ import { TbPost } from '@/generated/prisma-client/client';
  * - date 和 updated 字段转换为 ISO 字符串
  * - tags 字段从数据库的字符串格式转换为数组格式
  */
-export type SerializedPost = Omit<TbPost, 'date' | 'updated' | 'tags'> & {
+export type SerializedPost = Omit<TbPost, 'date' | 'updated' | 'tags' | 'rss_guid' | 'legacy_paths' | 'slug' | 'slug_pending'> & {
   date: string | null;
   updated: string | null;
   tags: string[];
@@ -19,17 +19,17 @@ export type SerializedPost = Omit<TbPost, 'date' | 'updated' | 'tags'> & {
 /**
  * 创建文章 DTO
  */
-export type CreatePostDto = Omit<TbPost, 'id' | 'likes' | 'visitors' | 'is_delete'>;
+export type CreatePostDto = Omit<TbPost, 'id' | 'likes' | 'visitors' | 'is_delete' | 'rss_guid' | 'legacy_paths' | 'slug'>;
 
 /**
  * 更新文章 DTO
  */
-export type UpdatePostDto = Partial<TbPost>;
+export type UpdatePostDto = Partial<Omit<TbPost, 'rss_guid' | 'legacy_paths' | 'slug'>>;
 
 /**
  * 列表查询 DTO
  */
-export type ListPostDto = Omit<TbPost, 'content'>;
+export type ListPostDto = Omit<TbPost, 'content' | 'rss_guid' | 'legacy_paths' | 'slug'>;
 
 /**
  * 查询条件

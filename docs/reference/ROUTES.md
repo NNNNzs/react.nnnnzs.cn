@@ -7,7 +7,8 @@
 | 路由 | 说明 |
 |---|---|
 | `/` | 首页 |
-| `/[year]/[month]/[date]/[title]` | 文章详情 |
+| `/post/[slug]` | 文章详情 |
+| `/[year]/[month]/[date]/[title]` | 历史文章链接，已有短链接时返回 308，待回填时仍显示公开文章 |
 | `/archives` | 归档 |
 | `/categories`、`/categories/[category]` | 分类 |
 | `/tags`、`/tags/[tag]` | 标签 |

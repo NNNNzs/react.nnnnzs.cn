@@ -1,6 +1,7 @@
 /**
  * 博客文章详情 API
- * GET /api/post/detail?path=/2024/12/25/my-post
+ * GET /api/post/detail?path=/post/my-post
+ * path 也接受已登记的历史地址。
  * 或 GET /api/post/detail?id=123
  */
 
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(successResponse(post), {
       headers: post.hide === '1'
         ? { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' }
-        : undefined,
+        : path ? { 'Cache-Control': 'no-store' } : undefined,
     });
   } catch (error) {
     console.error('获取文章详情失败:', error);

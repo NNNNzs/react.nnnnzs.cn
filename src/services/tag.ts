@@ -1,6 +1,6 @@
 import { getPrisma } from '@/lib/prisma';
 import { SerializedPost } from '@/dto/post.dto';
-import type { TbPost } from '@/generated/prisma-client/client';
+import { serializePost } from './post';
 import { INDEXABLE_POST_WHERE, PUBLIC_POST_WHERE } from '@/lib/post-visibility';
 
 /**
@@ -14,19 +14,6 @@ function parseTagsString(tags: string | null | undefined): string[] {
     .split(',')
     .map(tag => tag.trim())
     .filter(Boolean);
-}
-
-/**
- * 序列化文章对象
- * 手动将数据库的字符串格式转换为前端需要的数组格式
- */
-function serializePost(post: TbPost): SerializedPost {
-  return {
-    ...post,
-    tags: parseTagsString(post.tags),
-    date: post.date ? new Date(post.date).toISOString() : null,
-    updated: post.updated ? new Date(post.updated).toISOString() : null,
-  };
 }
 
 /**

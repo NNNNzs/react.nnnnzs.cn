@@ -5,13 +5,14 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { createPost } from '@/services/post';
+import { createPost, PostSlugError } from '@/services/post';
 import { requirePermission } from '@/lib/permission';
 import { POST_CREATE } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import type { ApiDescriptor } from '@/types/api-descriptor';
 import { collectPostCacheImpact } from '@/lib/cache-impact';
 import { scheduleCacheImpact } from '@/services/cache-refresh';
+import { isPostSlug, POST_SLUG_ERROR } from '@/lib/post-path';
 
 /** 接口自描述信息 */
 export const descriptor: ApiDescriptor = {
@@ -26,6 +27,7 @@ export const descriptor: ApiDescriptor = {
     type: 'object',
     properties: {
       title: { type: 'string', description: '文章标题' },
+      slug: { type: 'string', description: '可选的固定链接名称，仅使用小写字母、数字和连字符；留空时由 AI 生成' },
       content: { type: 'string', description: '文章内容（Markdown）' },
       category: { type: 'string', description: '分类' },
       tags: { type: 'string', description: '逗号分隔的标签' },
@@ -42,6 +44,7 @@ export const descriptor: ApiDescriptor = {
 // 定义文章创建的验证schema
 const createPostSchema = z.object({
   title: z.string().min(1, '标题不能为空').max(200, '标题不能超过200个字符'),
+  slug: z.string().trim().refine((slug) => !slug || isPostSlug(slug), POST_SLUG_ERROR).optional(),
   content: z.string().min(1, '内容不能为空'),
   category: z.string().optional().nullable(),
   tags: z.union([
@@ -83,7 +86,7 @@ export async function POST(request: NextRequest) {
     }
 
     const result = await createPost({
-      ...(validationResult.data as Partial<import('@/generated/prisma-client/client').TbPost>),
+      ...validationResult.data,
       // 创建人使用当前登录用户
       created_by: user.id,
     });
@@ -99,6 +102,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(successResponse(result, '创建成功'));
   } catch (error) {
+    if (error instanceof PostSlugError) {
+      return NextResponse.json(errorResponse(error.message), { status: error.status });
+    }
     console.error('创建文章失败:', error);
     return NextResponse.json(errorResponse('创建文章失败'), { status: 500 });
   }

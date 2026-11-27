@@ -15,6 +15,7 @@
  * - fieldName: 字段名（可选，过滤特定字段）
  */
 
+import { getPostPublicPath } from "@/lib/post-path";
 import { NextRequest, NextResponse } from 'next/server';
 import { queryEntityChangeLogs } from '@/services/entity-change-log';
 import { EntityType } from '@/types/entity-change';
@@ -145,11 +146,11 @@ export async function GET(
         const prisma = await getPrisma();
         const articles = await prisma.tbPost.findMany({
           where: { id: { in: [...referencedIds] } },
-          select: { id: true, title: true, path: true },
+          select: { id: true, title: true, path: true, slug: true },
         });
         const currentArticles = new Map(articles.map((article) => [
           article.id,
-          { title: article.title, path: article.path },
+          { title: article.title, path: getPostPublicPath(article) },
         ]));
 
         responseLogs = logs.map((log) => log.fieldName !== 'posts' ? log : {

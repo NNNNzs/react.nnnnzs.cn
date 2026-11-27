@@ -1,3 +1,5 @@
+import { decodePostPath, isPostPermalink, legacyPostPath } from './post-path';
+
 /**
  * 路由配置和工具函数
  * 统一管理路由模式，避免硬编码路径判断
@@ -21,9 +23,6 @@ export const RoutePatterns = {
   
   /** 归档页 */
   ARCHIVES: '/archives',
-  
-  /** 文章详情页 - 匹配格式: /20XX/MM/DD/title */
-  POST_DETAIL: /^\/20\d{2}\/\d{2}\/\d{2}\/.+$/,
   
   /** 管理后台首页 */
   ADMIN_HOME: '/c',
@@ -59,7 +58,7 @@ export function matchRoute(pathname: string, pattern: string | RegExp): boolean 
  * @returns 是否为文章详情页
  */
 export function isPostDetailPage(pathname: string): boolean {
-  return matchRoute(pathname, RoutePatterns.POST_DETAIL);
+  return isPostPermalink(pathname) || Boolean(legacyPostPath(decodePostPath(pathname)));
 }
 
 /**
@@ -69,53 +68,6 @@ export function isPostDetailPage(pathname: string): boolean {
  */
 export function isEditPostPage(pathname: string): boolean {
   return matchRoute(pathname, RoutePatterns.EDIT_POST);
-}
-
-/**
- * 从文章详情页路径中提取参数
- * @param pathname 路径，如 '/2024/12/25/my-post'
- * @returns 解析后的参数，如果不匹配返回 null
- */
-export function parsePostDetailPath(pathname: string): {
-  year: string;
-  month: string;
-  date: string;
-  title: string;
-} | null {
-  const match = pathname.match(/^\/(\d{4})\/(\d{2})\/(\d{2})\/(.+)$/);
-  
-  if (!match) {
-    return null;
-  }
-  
-  return {
-    year: match[1],
-    month: match[2],
-    date: match[3],
-    title: decodeURIComponent(match[4]),
-  };
-}
-
-/**
- * 生成文章详情页路径
- * @param year 年份
- * @param month 月份
- * @param date 日期
- * @param title 标题
- * @returns 完整路径
- */
-export function buildPostDetailPath(
-  year: string | number,
-  month: string | number,
-  date: string | number,
-  title: string
-): string {
-  const yearStr = String(year).padStart(4, '0');
-  const monthStr = String(month).padStart(2, '0');
-  const dateStr = String(date).padStart(2, '0');
-  const encodedTitle = encodeURIComponent(title);
-  
-  return `/${yearStr}/${monthStr}/${dateStr}/${encodedTitle}`;
 }
 
 /**

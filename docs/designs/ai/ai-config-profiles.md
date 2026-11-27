@@ -35,6 +35,7 @@ Provider 删除会级联删除关联绑定。运行时缓存只按场景缓存 5
 | `chat` | `/chat` 对话、Chat Agent、会话标题生成 | `temperature`, `max_tokens` |
 | `ai_text` | Markdown 编辑器润色、扩写、摘要 | `temperature`, `max_tokens` |
 | `description` | 文章描述生成 | `temperature`, `max_tokens` |
+| `post_slug` | 新建文章和 MCP 发布时生成英文固定链接 | `temperature`, `max_tokens` |
 | `create_agent` | 草稿库创作助手 `/create/drafts/[id]` | `temperature`, `max_tokens` |
 | `embedding` | 文章向量化、向量搜索、RAG 检索 | `dimensions` |
 | `image_gen` | 后台图片生成、图片任务重试、MCP 图片生成 | `api_mode` |

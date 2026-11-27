@@ -1,33 +1,7 @@
 import { getPrisma } from '@/lib/prisma';
 import { SerializedPost } from '@/dto/post.dto';
-import type { TbPost } from '@/generated/prisma-client/client';
+import { serializePost } from './post';
 import { INDEXABLE_POST_WHERE } from '@/lib/post-visibility';
-
-/**
- * 将字符串标签转换为数组
- */
-function parseTagsString(tags: string | null | undefined): string[] {
-  if (!tags || typeof tags !== 'string') {
-    return [];
-  }
-  return tags
-    .split(',')
-    .map(tag => tag.trim())
-    .filter(Boolean);
-}
-
-/**
- * 序列化文章对象
- * 手动将数据库的字符串格式转换为前端需要的数组格式
- */
-function serializePost(post: TbPost): SerializedPost {
-  return {
-    ...post,
-    tags: parseTagsString(post.tags),
-    date: post.date ? new Date(post.date).toISOString() : null,
-    updated: post.updated ? new Date(post.updated).toISOString() : null,
-  };
-}
 
 /**
  * 获取所有分类及其文章数量

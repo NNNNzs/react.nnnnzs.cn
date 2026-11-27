@@ -4,11 +4,14 @@
  * 取代旧 ai-config-profiles.ts 中与 profile 耦合的场景定义。
  */
 
+export const POST_SLUG_SCENARIO = 'post_slug';
+
 /** 场景 key 类型（字符串字面量集合，便于类型收敛） */
 export type AiScenarioKey =
   | 'chat'
   | 'ai_text'
   | 'description'
+  | typeof POST_SLUG_SCENARIO
   | 'embedding'
   | 'image_gen'
   | 'image_recognition'
@@ -50,6 +53,12 @@ export const AI_SCENARIOS: readonly AiScenarioMeta[] = [
     key: 'description',
     label: '文章描述',
     description: '文章描述生成接口',
+    optionalFields: ['temperature', 'max_tokens'],
+  },
+  {
+    key: POST_SLUG_SCENARIO,
+    label: '文章固定链接',
+    description: '新建文章及 MCP 发布后异步生成英文链接名称，并排除已占用名称',
     optionalFields: ['temperature', 'max_tokens'],
   },
   {
