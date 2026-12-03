@@ -5,11 +5,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { getPublicOrigin } from '@/lib/mcp-oauth-metadata';
 import crypto from 'crypto';
 
 export async function POST(request: NextRequest) {
   try {
-    const url = new URL(request.url);
+    const origin = getPublicOrigin(request.headers, request.url);
     const body = await request.json().catch(() => ({}));
     const {
       client_name = 'MCP Client',
@@ -53,8 +54,8 @@ export async function POST(request: NextRequest) {
       token_endpoint_auth_method: 'none',  // 使用 PKCE，不需要 client secret
 
       // 授权端点配置
-      authorization_endpoint: `${url.origin}/authorize`,
-      token_endpoint: `${url.origin}/token`,
+      authorization_endpoint: `${origin}/authorize`,
+      token_endpoint: `${origin}/token`,
 
       // 支持的 PKCE 方法
       code_challenge_methods_supported: ['S256', 'plain'],
