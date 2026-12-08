@@ -73,6 +73,7 @@
 | 路由族 | 主要用途 |
 |---|---|
 | `/api/post/*` | 文章 CRUD、版本、标签、归档、向量化 |
+| `/api/readme/blog.svg?theme=light|dark&limit=1..3` | GitHub Profile README 最近 3 篇公开文章 SVG 卡片 |
 | `/api/collection/*`、`/api/collections/*` | 合集管理、公开查询与点赞 |
 | `/api/comment/*` | 评论 CRUD 与点赞 |
 | `/api/user/*`、`/api/auth/*` | 用户、登录态、权限与长期 Token |
