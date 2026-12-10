@@ -84,6 +84,7 @@ model TbCollection {
   // 状态字段
   status      Int       @default(1)       // 状态：1-正常，0-隐藏
   is_delete   Int       @default(0)       // 逻辑删除：0-未删除，1-已删除
+  sort_order  Int       @default(0)       // 合集全局排序：越大越靠前；决定 /collections、首页书架顺序与推荐第一合集
 
   // 时间戳
   created_at  DateTime  @default(now())
@@ -95,6 +96,7 @@ model TbCollection {
   created_by       Int?              // 创建人ID
 
   @@index([status])
+  @@index([sort_order])
   @@index([created_at])
   @@map("tb_collection")
 }

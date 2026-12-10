@@ -19,6 +19,7 @@ import CommentSection from "@/components/CommentSection";
 import SetCurrentPost from "@/components/SetCurrentPost";
 import PostVersionHistory from "@/components/PostVersionHistory";
 import ArticleCollections from "@/components/ArticleCollections";
+import RelatedPosts from "@/components/RelatedPosts";
 import { formatShanghaiDateTime } from "@/lib/date-time";
 import type { Post } from "@/types";
 import type { PostCollectionInfo } from "@/dto/collection.dto";
@@ -240,6 +241,9 @@ export default async function ArticleDetail({ post }: { post: Post }) {
             <PostVersionHistory postId={post.id} />
           </div>
         </article>
+
+        {/* 相关阅读 */}
+        <RelatedPosts post={post} collections={collections} />
 
         {/* 评论区 */}
         <div className="mt-12 px-4">
