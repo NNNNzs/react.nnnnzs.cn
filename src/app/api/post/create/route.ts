@@ -18,7 +18,7 @@ import { isPostSlug, POST_SLUG_ERROR } from '@/lib/post-path';
 export const descriptor: ApiDescriptor = {
   code: 'post_create',
   name: '创建文章',
-  description: '创建新博客文章。创作前必须先从 MCP Prompts 加载 blog-writing-style-guide 并应用其中的标签、分类与合集规则，再读取 blog://tags 和 blog://collections 确认现有标签和合集。标签只能从受控词表（25 个）里选，每篇 3–5 个，结构为 1 个主题 + 1 个类型 + 0–2 个技术栈；词表里没有的标签先问用户，不要自行发明。产品名不单独成标签。',
+  description: '创建新博客文章。创作前必须先从 MCP Prompts 加载 blog-writing-style-guide 并应用其中的标签、分类与合集规则，再读取 blog://tags 和 blog://collections 确认现有标签和合集。标签优先从动态受控词表（30 个）里选，每篇 2–5 个，结构为 1 个主题 + 1 个类型 + 0–2 个技术栈；词表里没有的标签先问用户，用户确认后可新增进词表，不要自行发明。产品名不单独成标签。',
   module: 'post',
   method: 'POST',
   permissionCode: POST_CREATE,
@@ -30,7 +30,7 @@ export const descriptor: ApiDescriptor = {
       slug: { type: 'string', description: '可选的固定链接名称，仅使用小写字母、数字和连字符；留空时由 AI 生成' },
       content: { type: 'string', description: '文章内容（Markdown）' },
       category: { type: 'string', description: '分类' },
-      tags: { type: 'string', description: '逗号分隔的标签；只能从 blog://tags 的受控词表里选，每篇 3–5 个' },
+      tags: { type: 'string', description: '逗号分隔的标签；优先从 blog://tags 的动态受控词表里选，每篇 2–5 个' },
       collections: { type: 'string', description: '逗号分隔的合集ID或slug' },
       description: { type: 'string', description: '简短描述' },
       cover: { type: 'string', description: '封面图URL' },
