@@ -31,6 +31,7 @@ export const descriptor: ApiDescriptor = {
       cover: { type: 'string', description: '封面图URL' },
       background: { type: 'string', description: '背景图URL' },
       color: { type: 'string', description: '主题色，如 #2563eb' },
+      sort_order: { type: 'number', description: '合集全局排序：越大越靠前' },
       extends_json: { type: 'object', description: '版本化日间/夜间视觉配置' },
     },
     required: ['title', 'slug'],
@@ -45,6 +46,7 @@ const createCollectionSchema = z.object({
   cover: z.string().url('无效的 URL').optional().nullable(),
   background: z.string().url('无效的 URL').optional().nullable(),
   color: z.string().regex(/^#[0-9A-Fa-f]{6}$/, '颜色必须是十六进制格式，如 #2563eb').optional().nullable(),
+  sort_order: z.number().int().optional(),
   extends_json: collectionVisualConfigSchema.optional().nullable(),
 }).strict();
 

@@ -79,7 +79,7 @@ export async function getCollectionList(
   const [data, total] = await Promise.all([
     prisma.tbCollection.findMany({
       where,
-      orderBy: { created_at: 'desc' },
+      orderBy: [{ sort_order: 'desc' }, { created_at: 'desc' }],
       take: pageSize,
       skip: (pageNum - 1) * pageSize,
     }),
@@ -116,7 +116,7 @@ export async function getCollectionShowcaseList(articleLimit = 11): Promise<Coll
       is_delete: 0,
       status: 1,
     },
-    orderBy: { id: 'asc' },
+    orderBy: [{ sort_order: 'desc' }, { id: 'asc' }],
     include: {
       collectionPosts: {
         where: {
@@ -346,6 +346,7 @@ export async function createCollection(data: CreateCollectionDto): Promise<Seria
       ...(data.extends_json
         ? { extends_json: data.extends_json as Prisma.InputJsonValue }
         : {}),
+      sort_order: data.sort_order ?? 0,
       created_by: data.created_by || null,
     },
   });
@@ -386,6 +387,7 @@ export async function updateCollection(
         : data.extends_json as Prisma.InputJsonValue;
     }
     if (data.status !== undefined) updateData.status = data.status;
+    if (data.sort_order !== undefined) updateData.sort_order = data.sort_order;
 
     // 执行更新
     const collection = await prisma.tbCollection.update({
@@ -612,6 +614,27 @@ export async function updateCollectionOrder(
     orders.map(({ post_id, sort_order }) =>
       prisma.tbCollectionPost.updateMany({
         where: { collection_id: collectionId, post_id },
+        data: { sort_order },
+      })
+    )
+  );
+
+  return true;
+}
+
+/**
+ * 调整合集全局顺序（合集本身的排序，越大越靠前）
+ * 与 updateCollectionOrder 对应，只是写 tbCollection 而不是 tbCollectionPost。
+ */
+export async function updateCollectionsOrder(
+  orders: { collection_id: number; sort_order: number }[]
+) {
+  const prisma = await getPrisma();
+
+  await prisma.$transaction(
+    orders.map(({ collection_id, sort_order }) =>
+      prisma.tbCollection.updateMany({
+        where: { id: collection_id },
         data: { sort_order },
       })
     )

@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import { useParams, useRouter } from 'next/navigation';
-import { Alert, Button, Card, Form, Input, Space, Spin, Tabs, Tag, type FormInstance, type TabsProps,  } from 'antd';
+import { Alert, Button, Card, Form, Input, InputNumber, Space, Spin, Tabs, Tag, type FormInstance, type TabsProps,  } from 'antd';
 import { message } from "@/components/AntdAppFeedbackBridge";
 import {
   ArrowLeftOutlined,
@@ -37,6 +37,7 @@ interface CollectionFormValues {
   title: string;
   slug: string;
   description?: string;
+  sort_order?: number;
   extends_json: CollectionVisualConfig;
 }
 
@@ -229,6 +230,7 @@ export default function CollectionEditPage() {
           title: collection.title,
           slug: collection.slug,
           description: collection.description || undefined,
+          sort_order: collection.sort_order ?? 0,
           extends_json: createCollectionVisualConfigWithLegacyFallback(collection),
         });
       } catch (error) {
@@ -281,6 +283,14 @@ export default function CollectionEditPage() {
             extra="建议 40–100 字；它同时用于展开资料页与 SEO metadata。"
           >
             <TextArea rows={5} placeholder="这组文章在讨论什么、适合谁、建议从哪里开始阅读" />
+          </Form.Item>
+
+          <Form.Item
+            label="全局排序"
+            name="sort_order"
+            extra="越大越靠前；决定合集在 /collections 与首页书架中的顺序，以及推荐算法的第一合集。"
+          >
+            <InputNumber min={0} step={1} placeholder="默认 0" className="w-full" />
           </Form.Item>
 
         </div>

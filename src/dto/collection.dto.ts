@@ -69,6 +69,7 @@ export type CreateCollectionDto = {
   background?: string | null;
   color?: string | null;
   extends_json?: CollectionVisualConfig | null;
+  sort_order?: number;
   created_by?: number;
 };
 
@@ -115,6 +116,16 @@ export type AddPostsToCollectionDto = {
 export type UpdateCollectionOrderDto = {
   orders: {
     post_id: number;
+    sort_order: number;
+  }[];
+};
+
+/**
+ * 调整合集全局顺序 DTO
+ */
+export type UpdateCollectionsOrderDto = {
+  orders: {
+    collection_id: number;
     sort_order: number;
   }[];
 };

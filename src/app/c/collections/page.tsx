@@ -18,6 +18,10 @@ import {
   HistoryOutlined,
   SearchOutlined,
   UnorderedListOutlined,
+  ArrowUpOutlined,
+  ArrowDownOutlined,
+  SaveOutlined,
+  SortAscendingOutlined,
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -136,6 +140,13 @@ function CollectionsManagePageContent() {
     collectionName: null,
   });
 
+  // 合集全局排序模式：上下移动 + 保存，复用合集内文章排序的模式
+  const [sortMode, setSortMode] = useState(false);
+  const [sortList, setSortList] = useState<SerializedCollection[]>([]);
+  const [sortDirty, setSortDirty] = useState(false);
+  const [savingSort, setSavingSort] = useState(false);
+  const [loadingSortList, setLoadingSortList] = useState(false);
+
   // 使用 useMemo 避免每次渲染都创建新对象
   const pagination = useMemo(() => ({
     current: urlState.current,
@@ -249,6 +260,70 @@ function CollectionsManagePageContent() {
       collectionId: collection.id,
       collectionName: collection.title || `合集 #${collection.id}`,
     });
+  };
+
+  // 进入合集全局排序模式：一次性加载全部合集（合集数量很少，pageSize 100 足够）
+  const enterSortMode = async () => {
+    if (!user) {
+      message.warning('请先登录');
+      return;
+    }
+    setLoadingSortList(true);
+    try {
+      const res = await axios.get('/api/collections/manage', {
+        params: { pageNum: 1, pageSize: 100, status: 'all' },
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      if (res.data.status) {
+        setSortList(res.data.data.record);
+        setSortDirty(false);
+        setSortMode(true);
+      } else {
+        message.error('获取合集列表失败');
+      }
+    } catch (error) {
+      console.error('获取合集列表失败:', error);
+      message.error('获取合集列表失败');
+    } finally {
+      setLoadingSortList(false);
+    }
+  };
+
+  // 排序模式内上下移动
+  const handleSortMove = (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= sortList.length) return;
+    setSortList((current) => {
+      const next = [...current];
+      [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
+      return next;
+    });
+    setSortDirty(true);
+  };
+
+  // 保存合集全局排序：序号越大越靠前，与合集内文章排序同款
+  const handleSaveSort = async () => {
+    setSavingSort(true);
+    try {
+      const res = await axios.put('/api/collections/sort', {
+        orders: sortList.map((collection, index) => ({
+          collection_id: collection.id,
+          sort_order: sortList.length - index,
+        })),
+      });
+      if (!res.data.status) {
+        throw new Error(res.data.message || '保存排序失败');
+      }
+      message.success('合集排序已保存');
+      setSortDirty(false);
+      setSortMode(false);
+      loadCollections(urlState.current, urlState.pageSize);
+    } catch (error) {
+      console.error('保存合集排序失败:', error);
+      message.error(error instanceof Error ? error.message : '保存合集排序失败');
+    } finally {
+      setSavingSort(false);
+    }
   };
 
   // 切换状态
@@ -469,6 +544,13 @@ function CollectionsManagePageContent() {
       render: (count: number) => <Tag color="blue">{count}</Tag>,
     },
     {
+      title: '排序',
+      dataIndex: 'sort_order',
+      key: 'sort_order',
+      width: 80,
+      render: (sortOrder: number) => <Tag color="purple">{sortOrder ?? 0}</Tag>,
+    },
+    {
       title: '浏览量',
       dataIndex: 'total_views',
       key: 'total_views',
@@ -547,15 +629,27 @@ function CollectionsManagePageContent() {
         <AdminPageHeader
           title="合集管理"
           extra={
-          canCreate ? (
-            <Button variant="solid" color="primary"
-              icon={<PlusOutlined />}
-              onClick={() => router.push('/c/collections/new')}
-              size="small"
-            >
-              {isMobile ? '新建' : '创建合集'}
-            </Button>
-          ) : null
+          <Space>
+            {canEdit ? (
+              <Button
+                icon={<SortAscendingOutlined />}
+                onClick={enterSortMode}
+                loading={loadingSortList}
+                size="small"
+              >
+                调整排序
+              </Button>
+            ) : null}
+            {canCreate ? (
+              <Button variant="solid" color="primary"
+                icon={<PlusOutlined />}
+                onClick={() => router.push('/c/collections/new')}
+                size="small"
+              >
+                {isMobile ? '新建' : '创建合集'}
+              </Button>
+            ) : null}
+          </Space>
           }
         />
 
@@ -576,6 +670,59 @@ function CollectionsManagePageContent() {
             style={isMobile ? { width: '100%' } : { maxWidth: 400 }}
           />
         </div>
+
+        {/* 合集全局排序模式 */}
+        {sortMode ? (
+          <Card size="small" className="mb-4 shrink-0">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm text-gray-500">
+                序号越大越靠前；用上下箭头调整顺序后保存。排序同时决定合集在 /collections 与首页书架中的顺序，以及推荐算法的第一合集。
+              </span>
+              <Space>
+                <Button size="small" onClick={() => { setSortMode(false); setSortDirty(false); }}>
+                  取消
+                </Button>
+                <Button
+                  size="small"
+                  color="primary"
+                  variant="solid"
+                  icon={<SaveOutlined />}
+                  onClick={handleSaveSort}
+                  disabled={!sortDirty || sortList.length === 0}
+                  loading={savingSort}
+                >
+                  保存排序
+                </Button>
+              </Space>
+            </div>
+            <div className="space-y-2">
+              {sortList.map((collection, index) => (
+                <div key={collection.id} className="flex items-center gap-3 rounded border px-3 py-2">
+                  <span className="w-8 text-center text-lg font-bold text-gray-400">{index + 1}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{collection.title}</span>
+                  <Tag color="purple">排序 {sortList.length - index}</Tag>
+                  <Space>
+                    <Button
+                      size="small"
+                      icon={<ArrowUpOutlined />}
+                      disabled={index === 0}
+                      onClick={() => handleSortMove(index, -1)}
+                    />
+                    <Button
+                      size="small"
+                      icon={<ArrowDownOutlined />}
+                      disabled={index === sortList.length - 1}
+                      onClick={() => handleSortMove(index, 1)}
+                    />
+                  </Space>
+                </div>
+              ))}
+            </div>
+            {sortDirty ? (
+              <div className="mt-3 text-sm text-amber-600">排序尚未保存</div>
+            ) : null}
+          </Card>
+        ) : null}
 
         {/* 响应式表格/卡片 */}
         <ResponsiveTable
