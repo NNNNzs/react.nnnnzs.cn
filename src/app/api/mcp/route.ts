@@ -142,18 +142,17 @@ async function createMcpServer(headers: Headers) {
     "blog://tags",
     {
       title: "Available Blog Tags",
-      description: "List of all available tags with usage counts. Use this resource to check existing tags before creating new ones.",
+      description: "List of all available tags with usage counts, sorted by count descending. This is the live tag vocabulary: pick from this list, preferring high-count tags. Do not invent a new tag without asking the user first.",
       mimeType: "application/json"
     },
     async () => {
       await ensureAuth();
       const tags = await getAllTags();
-      const tagsString = tags.map(tag => tag[0]).join(',');
       return {
         contents: [{
           uri: "blog://tags",
           mimeType: "application/json",
-          text: tagsString
+          text: JSON.stringify(tags.map(([tag, count]) => ({ tag, count })))
         }]
       };
     }
