@@ -39,7 +39,7 @@ export const getDescriptor: ApiDescriptor = {
 export const updateDescriptor: ApiDescriptor = {
   code: 'post_update',
   name: '更新文章',
-  description: '更新博客文章。改标签、分类或合集时，先读取 blog://tags 和 blog://collections，按 blog-writing-style-guide 里的受控词表（25 个）填写，每篇 3–5 个标签；词表里没有的标签先问用户，不要自行发明。大幅改写正文前建议先从 MCP Prompts 选择并应用对应写作规范。',
+  description: '更新博客文章。改标签、分类或合集时，先读取 blog://tags 和 blog://collections，按 blog-writing-style-guide 里的规则填写：标签从现有标签里选，优先用使用次数多的；需要新标签先问用户，用户确认后可新增，不要自行发明。大幅改写正文前建议先从 MCP Prompts 选择并应用对应写作规范。',
   module: 'post',
   method: 'PUT',
   permissionCode: POST_EDIT,
@@ -51,7 +51,7 @@ export const updateDescriptor: ApiDescriptor = {
       title: { type: 'string', description: '文章标题' },
       content: { type: 'string', description: '文章内容（Markdown）' },
       category: { type: 'string', description: '分类' },
-      tags: { type: 'string', description: '逗号分隔的标签；只能从 blog://tags 的受控词表里选，每篇 3–5 个' },
+      tags: { type: 'string', description: '逗号分隔的标签；从 blog://tags 的现有标签里选，优先用使用次数多的' },
       description: { type: 'string', description: '简短描述' },
       cover: { type: 'string', description: '封面图URL' },
       hide: { type: 'string', description: '1隐藏 0显示' },
