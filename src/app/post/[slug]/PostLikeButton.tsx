@@ -10,12 +10,17 @@ import { Button } from 'antd';
 import { message } from "@/components/AntdAppFeedbackBridge";
 import { HeartOutlined, HeartFilled } from '@ant-design/icons';
 import axios, { type AxiosError } from 'axios';
+import { GA_EVENTS, trackGaEvent } from '@/lib/ga-events';
 
 interface PostLikeButtonProps {
   /**
    * 文章ID
    */
   postId: number;
+  /**
+   * 文章 slug（用于 like_click 的 post_slug）
+   */
+  postSlug?: string;
   /**
    * 初始点赞数
    */
@@ -29,7 +34,8 @@ interface PostLikeButtonProps {
 export default function PostLikeButton({
   postId,
   initialLikes,
-  initialLiked = false
+  initialLiked = false,
+  postSlug,
 }: PostLikeButtonProps) {
   const [liked, setLiked] = useState(initialLiked);
   const [likes, setLikes] = useState(initialLikes);
@@ -44,6 +50,11 @@ export default function PostLikeButton({
     setLoading(true);
     try {
       await axios.put(`/api/post/fav?id=${postId}&type=likes`);
+      // 只在接口成功后发事件；当前 UI 只有点赞、没有取消点赞，所以 liked 恒为 true
+      trackGaEvent(GA_EVENTS.LIKE_CLICK, {
+        post_slug: postSlug ?? String(postId),
+        liked: true,
+      });
       setLikes((prev) => prev + 1);
       setLiked(true);
       message.success('感谢点赞！');

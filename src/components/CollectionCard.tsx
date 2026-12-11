@@ -11,17 +11,26 @@ import Image from "next/image";
 import { BookOutlined, EyeOutlined } from "@ant-design/icons";
 import type { SerializedCollection } from "@/dto/collection.dto";
 import { optimizeImageUrl, ImageOptimizationType } from "@/lib/image";
+import { GA_EVENTS, trackGaEvent } from "@/lib/ga-events";
 
 interface CollectionCardProps {
   collection: SerializedCollection;
   className?: string;
+  /** 点击来源（用于 collection_click 的 source） */
+  source?: string;
 }
 
-function CollectionCard({ collection, className = "" }: CollectionCardProps) {
+function CollectionCard({ collection, className = "", source = "collections" }: CollectionCardProps) {
   return (
     <Link
       href={`/collections/${collection.slug}`}
       className={`block group ${className}`}
+      onClick={() =>
+        trackGaEvent(GA_EVENTS.COLLECTION_CLICK, {
+          collection_slug: collection.slug,
+          source,
+        })
+      }
     >
       <div className="relative overflow-hidden rounded-lg shadow-md hover:shadow-xl transition-all">
         {/* 背景图片 */}

@@ -9,6 +9,7 @@ import { Button } from 'antd';
 import { message } from "@/components/AntdAppFeedbackBridge";
 import { HeartOutlined, HeartFilled } from '@ant-design/icons';
 import axios, { AxiosError } from 'axios';
+import { GA_EVENTS, trackGaEvent } from '@/lib/ga-events';
 
 interface CollectionLikeButtonProps {
   /**
@@ -47,6 +48,10 @@ export default function CollectionLikeButton({
     setLoading(true);
     try {
       await axios.post(`/api/collections/${collectionSlug}/likes`);
+      // 只在接口成功后发事件
+      trackGaEvent(GA_EVENTS.COLLECTION_LIKE_CLICK, {
+        collection_slug: collectionSlug,
+      });
       setLikes((prev) => prev + 1);
       setLiked(true);
       message.success('感谢点赞！');

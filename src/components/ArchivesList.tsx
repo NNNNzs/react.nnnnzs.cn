@@ -1,5 +1,6 @@
 import React from 'react';
-import Link from 'next/link';
+import TrackedLink from '@/components/TrackedLink';
+import { GA_EVENTS, slugFromPostPath } from '@/lib/ga-events';
 import dayjs from 'dayjs';
 import type { Archive } from '@/dto/post.dto';
 
@@ -31,7 +32,7 @@ export default function ArchivesList({ archives }: ArchivesListProps) {
 
           {/* 文章列表 */}
           <div className="relative border-l-2 border-slate-200 pl-8 ml-2 dark:border-slate-700 space-y-8 pb-4">
-            {archive.posts.map((post) => (
+            {archive.posts.map((post, index) => (
               <div key={post.id} className="relative flex items-center">
                 {/* 时间点 */}
                 <div className="absolute -left-[37px] h-4 w-4 rounded-full border-4 border-white bg-slate-300 dark:border-slate-900 dark:bg-slate-600" />
@@ -41,12 +42,18 @@ export default function ArchivesList({ archives }: ArchivesListProps) {
                     {dayjs(post.date).format('MM-DD')}
                   </span>
                   
-                  <Link
+                  <TrackedLink
                     href={post.path || '#'}
+                    eventName={GA_EVENTS.ARTICLE_CARD_CLICK}
+                    eventParams={{
+                      post_slug: slugFromPostPath(post.path, post.id),
+                      list_type: 'archives',
+                      position: index + 1,
+                    }}
                     className="text-base font-medium text-slate-700 transition-colors hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
                   >
                     {post.title}
-                  </Link>
+                  </TrackedLink>
                 </div>
               </div>
             ))}

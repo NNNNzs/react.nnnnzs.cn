@@ -5,12 +5,13 @@
 
 "use client";
 
-import React, { Suspense, useCallback, useState, useEffect, useRef } from "react";
+import React, { Suspense, useCallback, useMemo, useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Drawer } from "antd";
 import { EditOutlined, CodeOutlined, BulbOutlined, MenuOutlined } from "@ant-design/icons";
 import { DocSearch } from "@docsearch/react";
+import type { DocSearchHit, InternalDocSearchHit } from "@docsearch/react";
 import "@docsearch/css";
 import HeaderUserMenu from "@/components/HeaderUserMenu";
 import { headerCopy } from "@/config/site-copy/header";
@@ -24,6 +25,7 @@ import { useConfig } from "@/hooks/useConfig";
 import { selectStyleText } from "@/lib/site-style/copy";
 import { getStyleVariantFromThemeMode } from "@/lib/site-style/variant";
 import { buildEditPostPath } from "@/lib/routes";
+import { GA_EVENTS, bucketQueryLength, slugFromPostPath, trackGaEvent } from "@/lib/ga-events";
 
 // 导航菜单配置
 const navItems = [
@@ -54,6 +56,47 @@ export default function Header() {
   // 暗色模式
   const { isDark, toggleDark } = useDarkMode();
   const styleVariant = getStyleVariantFromThemeMode(isDark ? "dark" : "light");
+
+  const handleToggleTheme = useCallback(() => {
+    trackGaEvent(GA_EVENTS.THEME_TOGGLE, { theme: isDark ? 'light' : 'dark' });
+    toggleDark();
+  }, [isDark, toggleDark]);
+
+  /**
+   * DocSearch 搜索埋点。
+   * - transformItems 给每条结果打上位置序号（navigator 里用）；
+   * - navigator 在选中结果时发 search_select（覆盖鼠标点击与键盘回车），然后执行默认跳转。
+   * - hit.query 由 DocSearch 填充（类型可选）；运行时若无该字段，query_length 记为 unknown。
+   * - 只发 query 长度分段与命中位置，绝不发 query 原文。
+   */
+  const transformSearchItems = useCallback(
+    (items: DocSearchHit[]) =>
+      items.map((item, index) => ({ ...item, __ga_position: index + 1 })),
+    [],
+  );
+  const searchNavigator = useMemo(
+    () => ({
+      navigate({ itemUrl, item }: { itemUrl: string; item: InternalDocSearchHit }) {
+        const position = (item as unknown as { __ga_position?: number }).__ga_position ?? 0;
+        trackGaEvent(GA_EVENTS.SEARCH_SELECT, {
+          query_length: bucketQueryLength(item.query?.length ?? 0),
+          hit_position: position,
+          target_post: slugFromPostPath(item.url_without_anchor || item.url),
+        });
+        if (itemUrl) window.location.assign(itemUrl);
+      },
+      navigateNewTab({ itemUrl, item }: { itemUrl: string; item: InternalDocSearchHit }) {
+        const position = (item as unknown as { __ga_position?: number }).__ga_position ?? 0;
+        trackGaEvent(GA_EVENTS.SEARCH_SELECT, {
+          query_length: bucketQueryLength(item.query?.length ?? 0),
+          hit_position: position,
+          target_post: slugFromPostPath(item.url_without_anchor || item.url),
+        });
+        if (itemUrl) window.open(itemUrl, '_blank', 'noopener');
+      },
+    }),
+    [],
+  );
 
   // 滚动进度与 Header 透明度
   const { scrollProgress, headerOpacity } = useScrollProgress(pathname);
@@ -188,6 +231,8 @@ export default function Header() {
                     appId={algoliaAppId}
                     apiKey={algoliaApiKey}
                     indexName={algoliaIndexName}
+                    transformItems={transformSearchItems}
+                    navigator={searchNavigator}
 	                    translations={{
 	                      button: {
 	                        buttonText: selectStyleText(headerCopy.searchButton, styleVariant),
@@ -213,7 +258,7 @@ export default function Header() {
 
               {/* 暗色模式切换 - 赛博朋克风格 */}
 	              <button
-	                onClick={toggleDark}
+	                onClick={handleToggleTheme}
 	                className="relative p-2 rounded-full text-text-muted-light dark:text-text-muted-dark hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-text-main-light dark:hover:text-text-main-dark transition-colors focus:outline-none"
 	                aria-label={selectStyleText(headerCopy.themeToggleAriaLabel, styleVariant)}
 	              >
@@ -330,7 +375,7 @@ export default function Header() {
           {/* 暗色模式切换 - 在抽屉中也添加 */}
           <button
             onClick={() => {
-              toggleDark();
+              handleToggleTheme();
               setDrawerOpen(false);
             }}
             className="text-left text-text-main-light dark:text-text-main-dark mb-2 flex items-center gap-2"

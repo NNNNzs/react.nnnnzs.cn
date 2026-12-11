@@ -64,8 +64,8 @@ export default async function CategoryPostsPage({ params }: PageProps) {
           <Empty description="该分类下暂无文章" />
         ) : (
           <ul>
-            {posts.map((post) => (
-              <PostListItem key={post.id} post={post} />
+            {posts.map((post, index: number) => (
+              <PostListItem key={post.id} post={post} listType="category" position={index + 1} />
             ))}
           </ul>
         )}

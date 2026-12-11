@@ -195,6 +195,8 @@ export default function HomePageClient({
               post={post}
               index={index}
               variant={isNightStyle ? 'log' : 'default'}
+              listType="home"
+              position={index + 1}
             />
           ))}
         </ul>
