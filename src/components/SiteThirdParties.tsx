@@ -4,11 +4,12 @@ import { GoogleTagManager } from '@next/third-parties/google';
 import Script from 'next/script';
 import { usePathname } from 'next/navigation';
 import GoogleAdSense from '@/components/GoogleAdSense';
+import { isAnalyticsExcludedPath } from '@/lib/analytics-excluded-path';
 import { GoogleAnalytics } from '@/components/GoogleAnalytics';
 
 export function SiteThirdParties({ measurementId }: { measurementId: string }) {
   const pathname = usePathname();
-  if (pathname === '/preview') return null;
+  if (isAnalyticsExcludedPath(pathname)) return null;
   return (
     <>
       <Script id="baidu-analytics" strategy="afterInteractive">

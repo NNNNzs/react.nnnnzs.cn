@@ -30,6 +30,7 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import { getDeviceId } from "@/lib/device-id";
+import { GA_EVENTS, trackGaEvent } from "@/lib/ga-events";
 import { useBreakpoint } from "@/hooks/useBreakpoint";
 import { useHeaderStyle } from "@/contexts/HeaderStyleContext";
 import { chatStyleCopy } from "@/config/site-copy/chat";
@@ -414,6 +415,8 @@ export default function ChatPage() {
    * 新建对话
    */
   const handleNewSession = useCallback(() => {
+    // 仅由用户点“新建会话”触发（两个入口按钮都调这里）
+    trackGaEvent(GA_EVENTS.CHAT_START);
     reset();
     setActiveSessionId(null);
     setContent("");

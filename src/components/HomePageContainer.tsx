@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import HomePageClient from '@/components/HomePageClient';
 import type { Post } from '@/types';
 import type { BookshelfCollection } from '@/components/cyberpunk/furniture/types';
+import { GA_EVENTS, trackGaEvent } from '@/lib/ga-events';
 
 interface HomePageContainerProps {
   posts: Post[];
@@ -32,12 +33,16 @@ export default function HomePageContainer({
    */
   const handleLoadMore = useCallback(() => {
     const nextPageNum = currentPageNum + 1;
+    trackGaEvent(GA_EVENTS.LOAD_MORE_CLICK, {
+      page_num: nextPageNum,
+      loaded_count: posts.length,
+    });
     const params = new URLSearchParams(searchParams.toString());
     params.set('pageNum', String(nextPageNum));
 
     // 使用 replace 更新 URL，触发服务端重新渲染
     router.replace(`/?${params.toString()}`, { scroll: false });
-  }, [currentPageNum, router, searchParams]);
+  }, [currentPageNum, posts.length, router, searchParams]);
 
   // 计算是否还有更多数据
   const hasMore = posts.length < total;

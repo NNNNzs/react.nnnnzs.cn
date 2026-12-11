@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import type { CollectionShowcaseItem } from '@/dto/collection.dto';
 import type { CollectionHomeVisualConfig } from '@/services/collection-home-visual';
@@ -11,6 +10,8 @@ import { resolveCollectionVisual } from '@/lib/collection-visual';
 import { selectStyleText } from '@/lib/site-style/copy';
 import { useStyleVariant } from '@/lib/site-style/useStyleVariant';
 import { ImageOptimizationType, optimizeImageUrl } from '@/lib/image';
+import TrackedLink from '@/components/TrackedLink';
+import { GA_EVENTS, slugFromPostPath, trackGaEvent } from '@/lib/ga-events';
 import CollectionCoverMedia from './CollectionCoverMedia';
 import { collectionMotion } from './collection-motion';
 
@@ -267,6 +268,12 @@ export default function CollectionsShowcase({ collections, homeVisual }: Collect
                         if (!isSelected) {
                           event.preventDefault();
                           setSelectedId(collection.id);
+                        } else {
+                          // 已选中时点击即跳转：记一次合集点击
+                          trackGaEvent(GA_EVENTS.COLLECTION_CLICK, {
+                            collection_slug: collection.slug,
+                            source: 'showcase',
+                          });
                         }
                       }}
                       onKeyDown={(event) => {
@@ -382,8 +389,15 @@ export default function CollectionsShowcase({ collections, homeVisual }: Collect
                       <ol className="min-h-0 flex-1 divide-y divide-[#746b60]/12 overflow-y-auto border-y border-[#746b60]/12 pr-1 [scrollbar-width:thin] dark:divide-cyan-200/10 dark:border-cyan-200/10">
                         {selected.articles.map((article, index) => (
                           <li key={article.id}>
-                            <Link
+                            <TrackedLink
                               href={article.path}
+                              eventName={GA_EVENTS.ARTICLE_CARD_CLICK}
+                              eventParams={{
+                                post_slug: slugFromPostPath(article.path, article.id),
+                                list_type: 'collection',
+                                position: index + 1,
+                                collection_slug: selected.slug,
+                              }}
                               className="group/article grid grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-2 py-2 text-[12px] leading-5 text-[#554f48] transition-colors hover:text-[#2f719b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4a8fbd] dark:text-slate-300/78 dark:hover:text-cyan-200 dark:focus-visible:ring-cyan-300"
                             >
                               <span className="font-mono text-[9px] text-[#9a9083] dark:text-cyan-300/42">
@@ -393,20 +407,22 @@ export default function CollectionsShowcase({ collections, homeVisual }: Collect
                               <span className="font-mono text-[9px] text-[#9a9083] dark:text-cyan-300/42">
                                 {formatCompactDate(article.updated || article.date)}
                               </span>
-                            </Link>
+                            </TrackedLink>
                           </li>
                         ))}
                       </ol>
                     </div>
 
                     <div className="mt-4 flex shrink-0 justify-end">
-                      <Link
+                      <TrackedLink
                         href={`/collections/${selected.slug}`}
+                        eventName={GA_EVENTS.COLLECTION_CLICK}
+                        eventParams={{ collection_slug: selected.slug, source: 'showcase' }}
                         className="inline-flex min-h-11 items-center gap-3 rounded-lg bg-[#3f86b3] px-6 py-2.5 text-sm font-medium text-white shadow-[0_12px_28px_-16px_rgba(41,107,150,0.85)] transition-[transform,background-color] hover:-translate-y-0.5 hover:bg-[#33779f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4a8fbd] focus-visible:ring-offset-2 motion-reduce:transform-none dark:border dark:border-cyan-300/46 dark:bg-cyan-300/[0.08] dark:text-cyan-200 dark:shadow-[0_12px_30px_-16px_rgba(34,211,238,0.5)] dark:hover:bg-cyan-300/[0.14] dark:focus-visible:ring-cyan-300 dark:focus-visible:ring-offset-[#07131d]"
                       >
                         {selectStyleText(collectionsCopy.enter, variant)}
                         <ArrowGlyph />
-                      </Link>
+                      </TrackedLink>
                     </div>
                   </div>
                 </motion.article>

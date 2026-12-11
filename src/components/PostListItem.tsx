@@ -13,14 +13,26 @@ import { EyeOutlined, HeartOutlined } from "@ant-design/icons";
 import type { Post } from "@/types";
 import { optimizeImageUrl, ImageOptimizationType } from "@/lib/image";
 import { getTagClassName } from "@/lib/tagColors";
+import { GA_EVENTS, slugFromPostPath, trackGaEvent, type ArticleCardListType } from "@/lib/ga-events";
 
 interface PostListItemProps {
   post: Post;
   index?: number; // 用于判断奇偶行
   variant?: "default" | "log";
+  /** 卡片所在的列表类型（用于 article_card_click 的 list_type） */
+  listType?: ArticleCardListType;
+  /** 卡片在列表中的位置（1 起）；默认取 index + 1。注意：position 与布局用的 index 是两个概念，互不影响 */
+  position?: number;
 }
 
-function PostListItem({ post, index = 0, variant = "default" }: PostListItemProps) {
+function PostListItem({ post, index = 0, variant = "default", listType, position }: PostListItemProps) {
+  const handleCardClick = () => {
+    trackGaEvent(GA_EVENTS.ARTICLE_CARD_CLICK, {
+      post_slug: slugFromPostPath(post.path, post.id),
+      list_type: listType ?? 'unknown',
+      position: position ?? index + 1,
+    });
+  };
   // 判断是否为偶数行（从0开始，所以0,2,4...是偶数行）
   const isEven = index % 2 === 0;
   const isLogVariant = variant === "log";
@@ -50,7 +62,7 @@ function PostListItem({ post, index = 0, variant = "default" }: PostListItemProp
 
       {/* 封面图片 - 2/5 */}
       <div className="cyberpunk-post-cover relative h-64 overflow-hidden md:h-auto md:w-2/5">
-        <Link href={post.path || "#"} prefetch={false}>
+        <Link href={post.path || "#"} prefetch={false} onClick={handleCardClick}>
           <div className="relative w-full h-full">
             {post.cover ? (
               <Image
@@ -98,6 +110,7 @@ function PostListItem({ post, index = 0, variant = "default" }: PostListItemProp
               href={post.path || "#"}
               title={post.title || ""}
               prefetch={false}
+              onClick={handleCardClick}
               className="text-text-main-light transition-colors group-hover:text-sky-700 dark:text-slate-100 dark:group-hover:text-cyan-100"
             >
               {post.title}

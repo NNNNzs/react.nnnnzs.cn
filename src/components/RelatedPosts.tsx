@@ -5,8 +5,9 @@
  * 行样式复用 ArticleInCollectionItem（序号 + 小封面 + 标题/简介 + 日期/访客数）。
  */
 
-import Link from "next/link";
 import Image from "next/image";
+import TrackedLink from "@/components/TrackedLink";
+import { GA_EVENTS, slugFromPostPath } from "@/lib/ga-events";
 import dayjs from "dayjs";
 import { EyeOutlined } from "@ant-design/icons";
 import { getRelatedPosts } from "@/services/related-posts";
@@ -31,9 +32,15 @@ export default async function RelatedPosts({
       </h2>
       <div className="space-y-3">
         {related.map((article, index) => (
-          <Link
+          <TrackedLink
             key={article.id}
             href={article.path || `/post/${article.id}`}
+            eventName={GA_EVENTS.RELATED_POST_CLICK}
+            eventParams={{
+              source_post: slugFromPostPath(post.path, post.id),
+              target_post: slugFromPostPath(article.path, article.id),
+              click_position: index + 1,
+            }}
             className="block group"
           >
             <div className="flex items-center gap-4 p-4 bg-white rounded-lg hover:shadow-md hover:bg-gray-50 transition-all dark:bg-slate-800 dark:hover:bg-slate-700">
@@ -82,7 +89,7 @@ export default async function RelatedPosts({
                 →
               </div>
             </div>
-          </Link>
+          </TrackedLink>
         ))}
       </div>
     </section>

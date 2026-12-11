@@ -20,6 +20,8 @@ import SetCurrentPost from "@/components/SetCurrentPost";
 import PostVersionHistory from "@/components/PostVersionHistory";
 import ArticleCollections from "@/components/ArticleCollections";
 import RelatedPosts from "@/components/RelatedPosts";
+import ArticlePageTracker from "@/components/ArticlePageTracker";
+import { slugFromPostPath } from "@/lib/ga-events";
 import { formatShanghaiDateTime } from "@/lib/date-time";
 import type { Post } from "@/types";
 import type { PostCollectionInfo } from "@/dto/collection.dto";
@@ -99,6 +101,8 @@ export function getArticleMetadata(post: Post | null): Metadata {
 export default async function ArticleDetail({ post }: { post: Post }) {
     // 获取文章所属合集
     const collections = await getPostCollections(post.id);
+    // GA4 埋点用的文章 slug（SerializedPost 没有 slug 字段，从 path 派生）
+    const postSlug = slugFromPostPath(post.path, post.id);
     const description = createSeoDescription(
       post.description,
       post.content,
@@ -134,6 +138,15 @@ export default async function ArticleDetail({ post }: { post: Post }) {
         />
         {/* 将文章信息传递给 Header 组件 */}
         <SetCurrentPost post={post} />
+
+        {/* GA4 文章浏览埋点：mount 发一次 view_article */}
+        <ArticlePageTracker
+          postSlug={postSlug}
+          category={post.category}
+          tags={post.tags}
+          collectionSlugs={collections.map((c) => c.slug)}
+          wordCount={post.content?.length ?? 0}
+        />
 
         {/* 结构化数据（JSON-LD） */}
         <script
@@ -207,7 +220,7 @@ export default async function ArticleDetail({ post }: { post: Post }) {
                 <HeartOutlined className="mr-1" />
                 {post.likes || 0} 人喜欢
               </span>
-              <PostShareButton url={canonicalUrl} />
+              <PostShareButton url={canonicalUrl} postSlug={postSlug} />
             </div>
 
             {/* 标签 */}
@@ -237,7 +250,7 @@ export default async function ArticleDetail({ post }: { post: Post }) {
 
           {/* 点赞按钮和版本历史 */}
           <div className="mt-8 flex items-center justify-center gap-4 border-t pt-8">
-            <PostLikeButton postId={post.id} initialLikes={post.likes || 0} />
+            <PostLikeButton postId={post.id} initialLikes={post.likes || 0} postSlug={postSlug} />
             <PostVersionHistory postId={post.id} />
           </div>
         </article>
@@ -254,7 +267,7 @@ export default async function ArticleDetail({ post }: { post: Post }) {
               </div>
             }
           >
-            <CommentSection postId={post.id} />
+            <CommentSection postId={post.id} postSlug={postSlug} />
           </Suspense>
         </div>
       </>

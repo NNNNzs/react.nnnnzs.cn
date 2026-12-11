@@ -9,6 +9,7 @@ import React from "react";
 import Link from "next/link";
 import { BookOutlined } from "@ant-design/icons";
 import type { PostCollectionInfo } from "@/dto/collection.dto";
+import { GA_EVENTS, trackGaEvent } from "@/lib/ga-events";
 
 interface ArticleCollectionsProps {
   collections: PostCollectionInfo[];
@@ -34,6 +35,12 @@ export default function ArticleCollections({
           <Link
             key={collection.id}
             href={`/collections/${collection.slug}`}
+            onClick={() =>
+              trackGaEvent(GA_EVENTS.COLLECTION_CLICK, {
+                collection_slug: collection.slug,
+                source: "article_page",
+              })
+            }
             className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm hover:bg-blue-200 transition-colors dark:bg-blue-800/40 dark:text-blue-300 dark:hover:bg-blue-800/60"
             style={{
               backgroundColor: collection.color ? `${collection.color}20` : undefined,

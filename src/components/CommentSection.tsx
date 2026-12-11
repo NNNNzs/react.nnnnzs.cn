@@ -9,6 +9,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Card, Avatar, Button, Typography, Space, Spin, Empty, Collapse, Tabs } from 'antd';
 import { message } from "@/components/AntdAppFeedbackBridge";
+import { GA_EVENTS, bucketContentLength, trackGaEvent } from '@/lib/ga-events';
 import { SendOutlined, LoginOutlined, EditOutlined, EyeOutlined, LikeOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useAuth } from '@/contexts/AuthContext';
 import axios from 'axios';
@@ -31,6 +32,10 @@ interface CommentSectionProps {
    * 文章 ID
    */
   postId: number;
+  /**
+   * 文章 slug（用于 comment_submit / comment_like_click 的 post_slug）
+   */
+  postSlug?: string;
 }
 
 /**
@@ -172,7 +177,7 @@ function CommentItem({ comment, currentUser, onReply, onDelete, onLike, depth = 
 /**
  * 评论区组件
  */
-export default function CommentSection({ postId }: CommentSectionProps) {
+export default function CommentSection({ postId, postSlug }: CommentSectionProps) {
   const { user } = useAuth();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -258,6 +263,12 @@ export default function CommentSection({ postId }: CommentSectionProps) {
       });
 
       if (response.data.status) {
+        // 只在接口成功后发事件；只发内容长度分段，不发评论内容
+        trackGaEvent(GA_EVENTS.COMMENT_SUBMIT, {
+          post_slug: postSlug ?? String(postId),
+          is_reply: Boolean(replyTo),
+          content_length: bucketContentLength(content.trim().length),
+        });
         message.success(replyTo ? '回复成功' : '评论成功');
         setContent('');
         setReplyTo(null);
@@ -317,6 +328,11 @@ export default function CommentSection({ postId }: CommentSectionProps) {
    * 评论被点赞后更新数据
    */
   const handleCommentLiked = (commentId: number) => {
+    // handleCommentLiked 只在点赞接口成功后经 onLike 回调触发
+    trackGaEvent(GA_EVENTS.COMMENT_LIKE_CLICK, {
+      post_slug: postSlug ?? String(postId),
+      comment_id: commentId,
+    });
     const updateLikeCount = (list: CommentTreeNode[]): CommentTreeNode[] => {
       return list.map((comment) => {
         if (comment.id === commentId) {

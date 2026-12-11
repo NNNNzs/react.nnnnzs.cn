@@ -77,8 +77,8 @@ export default async function TagPostsPage({ params }: PageProps) {
           <Empty description="该标签下暂无文章" />
         ) : (
           <ul>
-            {posts.map((post: Post) => (
-              <PostListItem key={post.id} post={post} />
+            {posts.map((post: Post, index: number) => (
+              <PostListItem key={post.id} post={post} listType="tag" position={index + 1} />
             ))}
           </ul>
         )}

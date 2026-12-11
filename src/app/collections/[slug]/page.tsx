@@ -65,7 +65,7 @@ export default async function CollectionDetailPage({ params }: CollectionDetailP
           firstArticlePath={articles[0]?.path || (articles[0] ? `/post/${articles[0].id}` : undefined)}
         />
       </div>
-      <CollectionArticleIndex articles={articles} />
+      <CollectionArticleIndex articles={articles} collectionSlug={collection.slug} />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, '\\u003c') }}

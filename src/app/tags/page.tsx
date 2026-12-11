@@ -4,7 +4,8 @@
 
 import React from 'react';
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import TrackedLink from '@/components/TrackedLink';
+import { GA_EVENTS } from '@/lib/ga-events';
 import { Empty } from 'antd';
 import { unstable_cache } from 'next/cache';
 import { TagOutlined } from '@ant-design/icons';
@@ -49,9 +50,11 @@ export default async function TagsPage() {
         ) : (
           <div className="grid gap-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
             {tags.map(([tag, count]: [string, number]) => (
-              <Link
+              <TrackedLink
                 key={tag}
                 href={`/tags/${encodeURIComponent(tag)}`}
+                eventName={GA_EVENTS.TAG_CLICK}
+                eventParams={{ tag_name: tag, source: 'tags' }}
                 className="group"
               >
                 <div className="relative h-32 overflow-hidden rounded-lg bg-linear-to-br from-blue-500 to-purple-600 p-6 shadow-md transition-all hover:shadow-xl">
@@ -79,7 +82,7 @@ export default async function TagsPage() {
                   {/* Hover效果 */}
                   <div className="absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/10" />
                 </div>
-              </Link>
+              </TrackedLink>
             ))}
           </div>
         )}

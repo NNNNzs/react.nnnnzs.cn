@@ -10,16 +10,29 @@ import Image from "next/image";
 import dayjs from "dayjs";
 import { EyeOutlined, HeartOutlined, TagOutlined } from "@ant-design/icons";
 import type { Post } from "@/types";
+import { GA_EVENTS, slugFromPostPath, trackGaEvent, type ArticleCardListType } from "@/lib/ga-events";
 import { optimizeImageUrl, ImageOptimizationType } from "@/lib/image";
 
 interface PostCardProps {
   post: Post;
+  /** 卡片所在的列表类型（用于 article_card_click 的 list_type） */
+  listType?: ArticleCardListType;
+  /** 卡片在列表中的位置（1 起） */
+  position?: number;
 }
 
-export default function PostCard({ post }: PostCardProps) {
+export default function PostCard({ post, listType, position }: PostCardProps) {
+  const handleCardClick = () => {
+    trackGaEvent(GA_EVENTS.ARTICLE_CARD_CLICK, {
+      post_slug: slugFromPostPath(post.path, post.id),
+      list_type: listType ?? 'unknown',
+      position: position ?? 1,
+    });
+  };
+
   return (
     <article className="group overflow-hidden rounded-lg bg-white shadow-sm transition-all hover:shadow-md dark:bg-slate-800">
-      <Link href={post.path || `/post/${post.id}`}>
+      <Link href={post.path || `/post/${post.id}`} onClick={handleCardClick} >
         {/* 封面图片 */}
         <div className="relative h-48 w-full overflow-hidden bg-slate-200 dark:bg-slate-700">
           {post.cover ? (

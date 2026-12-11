@@ -4,7 +4,8 @@
 
 import React from 'react';
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import TrackedLink from '@/components/TrackedLink';
+import { GA_EVENTS } from '@/lib/ga-events';
 import { Empty } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import Banner from '@/components/Banner';
@@ -34,9 +35,11 @@ export default async function CategoriesPage() {
         ) : (
           <div className="grid gap-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
             {categories.map(([category, count]) => (
-              <Link
+              <TrackedLink
                 key={category}
                 href={`/categories/${encodeURIComponent(category)}`}
+                eventName={GA_EVENTS.TAG_CLICK}
+                eventParams={{ category_name: category, source: 'categories' }}
                 className="group"
               >
                 <div className="relative h-32 overflow-hidden rounded-lg bg-linear-to-br from-indigo-500 to-pink-500 p-6 shadow-md transition-all hover:shadow-xl">
@@ -64,7 +67,7 @@ export default async function CategoriesPage() {
                   {/* Hover效果 */}
                   <div className="absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/10" />
                 </div>
-              </Link>
+              </TrackedLink>
             ))}
           </div>
         )}
