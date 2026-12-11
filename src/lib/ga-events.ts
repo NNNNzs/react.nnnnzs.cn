@@ -111,9 +111,61 @@ export function whenGtagReady(callback: () => void): () => void {
 }
 
 /**
+ * 事件发送队列：所有事件共用一个出口，两次实际 push 之间至少间隔 SEND_GAP_MS。
+ *
+ * 根因（2026-12-11 Mac headless Chrome + CDP 实测，本地生产构建）：
+ * gtag.js 会把每个事件的 collect 请求延迟约 5 秒发出，且 5 秒窗口内连续
+ * 推入的事件会被静默丢弃、只发第一个——与 transport 无关（beacon/xhr/image
+ * 下密集 3 连发都只发第 1 个）、与网络快慢无关（collect 请求本身只要 250–570ms）。
+ * 实测：100ms 间隔 3 连发只发第 1 个；间隔 2s 的第 2 个也丢；间隔 5s/6s 的都发。
+ * SPA 场景正好撞上这个窗口：点文章卡片（article_card_click）后，
+ * 挂载的 view_article 与 page_view 在几百毫秒内接连推入，全被丢弃，
+ * 而点击类事件本身因离上一个事件超过 5 秒反而正常发出。
+ * 因此所有事件（page_view 与自定义事件）都经过同一个队列串行发出，
+ * 间隔 6 秒（窗口 5 秒，留 1 秒余量）；排队期间切页则由各事件自己的
+ * 路径检查（onlyIfPath / 排除路径）在真正 push 前丢弃过期事件。
+ * 注意：gtag.js 尚未加载时推入 dataLayer 的积压事件由 gtag.js 自己按
+ * 5 秒节奏排空、不丢（整页加载时 page_view 5s、view_article 10s 各 1 条），
+ * 队列只管 push 的间隔，不等 gtag.js 加载——等 stub 就绪仍由 whenGtagReady 负责。
+ */
+const SEND_GAP_MS = 6000;
+
+type GaQueuedJob = {
+  /** 真正 push 前执行：做路径检查并调用 window.gtag；返回是否实际 push 了 */
+  run: () => boolean;
+  cancelled: boolean;
+};
+
+const sendQueue: GaQueuedJob[] = [];
+let lastPushAt = 0;
+let dispatchTimer: number | null = null;
+
+function pumpQueue(): void {
+  if (typeof window === 'undefined') return;
+  // 丢弃队首已被取消的任务（不消耗间隔）
+  while (sendQueue.length > 0 && sendQueue[0].cancelled) sendQueue.shift();
+  if (sendQueue.length === 0 || dispatchTimer !== null) return;
+  const wait = Math.max(0, lastPushAt + SEND_GAP_MS - Date.now());
+  dispatchTimer = window.setTimeout(() => {
+    dispatchTimer = null;
+    const job = sendQueue.shift();
+    if (job && !job.cancelled) {
+      if (job.run()) lastPushAt = Date.now();
+    }
+    pumpQueue();
+  }, wait);
+}
+
+function enqueueGaJob(job: GaQueuedJob): void {
+  sendQueue.push(job);
+  pumpQueue();
+}
+
+/**
  * 发送 GA4 自定义事件。
- * - gtag 未就绪时排队等就绪（共用队列），不等到就丢弃；
- * - 发送时再检查当前路径：SPA 切页后统计脚本仍在页内，从公开页进入
+ * - gtag 未就绪时排队等就绪（whenGtagReady 共用队列），不等到就丢弃；
+ * - 事件先进入串行发送队列（见上），两次 push 间隔至少 6 秒，避免被 gtag.js 节流丢弃；
+ * - 真正 push 前再检查当前路径：SPA 切页后统计脚本仍在页内，从公开页进入
  *   /c 等排除页后触发的事件必须丢弃（排除页 Network 应无 GA 请求）。
  * - options.onlyIfPath：仅当发送时仍在该路径才发（供挂载时发一次的
  *   事件用，如 view_article；等待期间已切页则丢弃）。
@@ -125,26 +177,44 @@ export function trackGaEvent(
 ): void {
   if (typeof window === 'undefined') return;
   whenGtagReady(() => {
-    if (isAnalyticsExcludedPath(window.location.pathname)) return;
-    if (options?.onlyIfPath && window.location.pathname !== options.onlyIfPath) return;
-    window.gtag?.('event', eventName, params ?? {});
+    enqueueGaJob({
+      cancelled: false,
+      run: () => {
+        if (isAnalyticsExcludedPath(window.location.pathname)) return false;
+        if (options?.onlyIfPath && window.location.pathname !== options.onlyIfPath) return false;
+        if (!window.gtag) return false;
+        window.gtag('event', eventName, params ?? {});
+        return true;
+      },
+    });
   });
 }
 
 /**
  * 手动发送 page_view（page_view 由代码完全接管时用）。
- * 与 trackGaEvent 共用就绪队列；返回取消函数，切页/卸载时调用，
- * 避免等待期间切页后给旧路径补发。
+ * 与 trackGaEvent 共用就绪队列与串行发送队列；返回取消函数，切页/卸载时调用，
+ * 避免等待期间切页后给旧路径补发（已排队未发出的任务会被标记取消、不再发出）。
  * 注意：send_page_view: false 关不掉增强型衡量里的历史记录监听，
  * 还须在 GA4 后台关闭数据流“Page changes based on browser history events”
  * 选项（见 plan.md 发布清单），否则 SPA 切页会记两次。
  */
 export function sendPageView(pathname: string): () => void {
-  return whenGtagReady(() => {
-    if (window.location.pathname !== pathname) return;
-    if (isAnalyticsExcludedPath(window.location.pathname)) return;
-    window.gtag?.('event', 'page_view', { page_path: pathname });
-  });
+  if (typeof window === 'undefined') return () => {};
+  const job: GaQueuedJob = {
+    cancelled: false,
+    run: () => {
+      if (window.location.pathname !== pathname) return false;
+      if (isAnalyticsExcludedPath(window.location.pathname)) return false;
+      if (!window.gtag) return false;
+      window.gtag('event', 'page_view', { page_path: pathname });
+      return true;
+    },
+  };
+  const cancelReady = whenGtagReady(() => enqueueGaJob(job));
+  return () => {
+    job.cancelled = true;
+    cancelReady();
+  };
 }
 
 /**
