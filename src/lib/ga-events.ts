@@ -6,6 +6,8 @@
  * - 不发送任何个人身份信息：不发评论内容、不发聊天内容、不发搜索词原文。
  */
 
+import { isAnalyticsExcludedPath } from './analytics-excluded-path';
+
 declare global {
   interface Window {
     gtag?: (
@@ -54,13 +56,95 @@ export type GaEventName = (typeof GA_EVENTS)[keyof typeof GA_EVENTS];
 export type GaEventParams = Record<string, string | number | boolean | undefined>;
 
 /**
- * 发送 GA4 自定义事件。
- * gtag 未就绪时静默丢弃（调用方无需判空）。
+ * gtag 就绪队列（page_view 与所有自定义事件共用）。
+ *
+ * 背景：gtag 内联脚本是 afterInteractive 加载，首访直接打开文章时，
+ * ArticlePageTracker 的 effect 可能先于脚本执行；旧实现直接丢弃事件。
+ * 这里把未就绪时的调用排队，等 window.gtag 出现后再发。
+ * - gtag 已就绪时同步执行；
+ * - 5 秒仍未就绪（脚本被拦截或加载失败）则丢弃队列，不报错、不重试；
+ * - 返回取消函数：切页/卸载时调用，避免给旧路径补发（见 GoogleAnalytics）。
  */
-export function trackGaEvent(eventName: GaEventName, params?: GaEventParams): void {
+type PendingCallback = { fn: () => void; cancelled: boolean };
+
+const pendingCallbacks: PendingCallback[] = [];
+let readyPollerRunning = false;
+
+function startReadyPoller(): void {
+  if (readyPollerRunning) return;
+  readyPollerRunning = true;
+  let attempts = 0;
+  const timer = window.setInterval(() => {
+    attempts += 1;
+    if (window.gtag) {
+      window.clearInterval(timer);
+      readyPollerRunning = false;
+      const callbacks = pendingCallbacks.splice(0);
+      callbacks.forEach((entry) => {
+        if (!entry.cancelled) entry.fn();
+      });
+    } else if (attempts >= 50) {
+      // 5 秒仍未就绪：丢弃队列，不报错
+      window.clearInterval(timer);
+      readyPollerRunning = false;
+      pendingCallbacks.length = 0;
+    }
+  }, 100);
+}
+
+/**
+ * 等 window.gtag 就绪后执行回调，返回取消函数。
+ * 服务端渲染时返回空取消函数。
+ */
+export function whenGtagReady(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  if (window.gtag) {
+    callback();
+    return () => {};
+  }
+  const entry: PendingCallback = { fn: callback, cancelled: false };
+  pendingCallbacks.push(entry);
+  startReadyPoller();
+  return () => {
+    entry.cancelled = true;
+  };
+}
+
+/**
+ * 发送 GA4 自定义事件。
+ * - gtag 未就绪时排队等就绪（共用队列），不等到就丢弃；
+ * - 发送时再检查当前路径：SPA 切页后统计脚本仍在页内，从公开页进入
+ *   /c 等排除页后触发的事件必须丢弃（排除页 Network 应无 GA 请求）。
+ * - options.onlyIfPath：仅当发送时仍在该路径才发（供挂载时发一次的
+ *   事件用，如 view_article；等待期间已切页则丢弃）。
+ */
+export function trackGaEvent(
+  eventName: GaEventName,
+  params?: GaEventParams,
+  options?: { onlyIfPath?: string },
+): void {
   if (typeof window === 'undefined') return;
-  if (!window.gtag) return;
-  window.gtag('event', eventName, params ?? {});
+  whenGtagReady(() => {
+    if (isAnalyticsExcludedPath(window.location.pathname)) return;
+    if (options?.onlyIfPath && window.location.pathname !== options.onlyIfPath) return;
+    window.gtag?.('event', eventName, params ?? {});
+  });
+}
+
+/**
+ * 手动发送 page_view（page_view 由代码完全接管时用）。
+ * 与 trackGaEvent 共用就绪队列；返回取消函数，切页/卸载时调用，
+ * 避免等待期间切页后给旧路径补发。
+ * 注意：send_page_view: false 关不掉增强型衡量里的历史记录监听，
+ * 还须在 GA4 后台关闭数据流“Page changes based on browser history events”
+ * 选项（见 plan.md 发布清单），否则 SPA 切页会记两次。
+ */
+export function sendPageView(pathname: string): () => void {
+  return whenGtagReady(() => {
+    if (window.location.pathname !== pathname) return;
+    if (isAnalyticsExcludedPath(window.location.pathname)) return;
+    window.gtag?.('event', 'page_view', { page_path: pathname });
+  });
 }
 
 /**

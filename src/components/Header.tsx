@@ -11,7 +11,7 @@ import { usePathname } from "next/navigation";
 import { Drawer } from "antd";
 import { EditOutlined, CodeOutlined, BulbOutlined, MenuOutlined } from "@ant-design/icons";
 import { DocSearch } from "@docsearch/react";
-import type { DocSearchHit, InternalDocSearchHit } from "@docsearch/react";
+import type { DocSearchHit, InternalDocSearchHit, StoredDocSearchHit } from "@docsearch/react";
 import "@docsearch/css";
 import HeaderUserMenu from "@/components/HeaderUserMenu";
 import { headerCopy } from "@/config/site-copy/header";
@@ -63,12 +63,26 @@ export default function Header() {
   }, [isDark, toggleDark]);
 
   /**
-   * DocSearch 搜索埋点。
-   * - transformItems 给每条结果打上位置序号（navigator 里用）；
-   * - navigator 在选中结果时发 search_select（覆盖鼠标点击与键盘回车），然后执行默认跳转。
+   * DocSearch 搜索埋点（DocSearch 4.6.2 实测行为，见 PR #27 审查意见第 4 点）：
+   * - transformItems 给每条真实搜索结果打上位置序号（__ga_position）；最近搜索/收藏
+   *   不走 transformItems，没有该标记，天然不计入。
+   * - 键盘回车：走自定义 navigator.navigate / navigateNewTab，上报后跳转；实测回车不产生
+   *   a 标签 click，所以不会和下面的 onClick 重复计。
+   * - 普通鼠标点击：不走 navigator，直接走结果链接的原生跳转；改由自定义 hitComponent
+   *   在 a 标签上挂 onClick 上报（渲染与默认完全一致：裸 <a href={hit.url}>）。
    * - hit.query 由 DocSearch 填充（类型可选）；运行时若无该字段，query_length 记为 unknown。
    * - 只发 query 长度分段与命中位置，绝不发 query 原文。
    */
+  const reportSearchSelect = useCallback(
+    (item: { __ga_position?: number; query?: string; url_without_anchor?: string; url: string }) => {
+      trackGaEvent(GA_EVENTS.SEARCH_SELECT, {
+        query_length: bucketQueryLength(item.query?.length ?? 0),
+        hit_position: item.__ga_position ?? 0,
+        target_post: slugFromPostPath(item.url_without_anchor || item.url),
+      });
+    },
+    [],
+  );
   const transformSearchItems = useCallback(
     (items: DocSearchHit[]) =>
       items.map((item, index) => ({ ...item, __ga_position: index + 1 })),
@@ -77,25 +91,40 @@ export default function Header() {
   const searchNavigator = useMemo(
     () => ({
       navigate({ itemUrl, item }: { itemUrl: string; item: InternalDocSearchHit }) {
-        const position = (item as unknown as { __ga_position?: number }).__ga_position ?? 0;
-        trackGaEvent(GA_EVENTS.SEARCH_SELECT, {
-          query_length: bucketQueryLength(item.query?.length ?? 0),
-          hit_position: position,
-          target_post: slugFromPostPath(item.url_without_anchor || item.url),
-        });
+        reportSearchSelect(
+          item as unknown as { __ga_position?: number; query?: string; url_without_anchor?: string; url: string },
+        );
         if (itemUrl) window.location.assign(itemUrl);
       },
       navigateNewTab({ itemUrl, item }: { itemUrl: string; item: InternalDocSearchHit }) {
-        const position = (item as unknown as { __ga_position?: number }).__ga_position ?? 0;
-        trackGaEvent(GA_EVENTS.SEARCH_SELECT, {
-          query_length: bucketQueryLength(item.query?.length ?? 0),
-          hit_position: position,
-          target_post: slugFromPostPath(item.url_without_anchor || item.url),
-        });
+        reportSearchSelect(
+          item as unknown as { __ga_position?: number; query?: string; url_without_anchor?: string; url: string },
+        );
         if (itemUrl) window.open(itemUrl, '_blank', 'noopener');
       },
     }),
-    [],
+    [reportSearchSelect],
+  );
+  // 鼠标点选：与默认渲染完全一致的 a 标签，只多一个上报 onClick。
+  // __ga_position 缺失（最近搜索/收藏等非搜索结果）时不报。
+  const searchHitComponent = useCallback(
+    ({ hit, children }: { hit: InternalDocSearchHit | StoredDocSearchHit; children: React.ReactNode }) => {
+      const position = (hit as unknown as { __ga_position?: number }).__ga_position;
+      return (
+        <a
+          href={hit.url}
+          onClick={() => {
+            if (typeof position !== 'number') return;
+            reportSearchSelect(
+              hit as unknown as { __ga_position?: number; query?: string; url_without_anchor?: string; url: string },
+            );
+          }}
+        >
+          {children}
+        </a>
+      );
+    },
+    [reportSearchSelect],
   );
 
   // 滚动进度与 Header 透明度
@@ -233,6 +262,7 @@ export default function Header() {
                     indexName={algoliaIndexName}
                     transformItems={transformSearchItems}
                     navigator={searchNavigator}
+                    hitComponent={searchHitComponent}
 	                    translations={{
 	                      button: {
 	                        buttonText: selectStyleText(headerCopy.searchButton, styleVariant),
