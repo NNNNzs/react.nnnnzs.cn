@@ -27,11 +27,14 @@ export default function ArticlePageTracker({
   collectionSlugs,
   wordCount,
 }: ArticlePageTrackerProps) {
-  const sentRef = useRef(false);
+  // 同一篇文章只发一次；按 slug 记忆而不是布尔值：SPA 切到另一篇文章时
+  // 即使组件实例被复用，新 slug 也会再发一次（2026-12-11 实测 A→B 切页时
+  // 组件实际是重新挂载、已推两次，但按 slug 守卫在两种情况下都正确）。
+  const sentSlugRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (sentRef.current) return;
-    sentRef.current = true;
+    if (sentSlugRef.current === postSlug) return;
+    sentSlugRef.current = postSlug;
     trackGaEvent(
       GA_EVENTS.VIEW_ARTICLE,
       {
