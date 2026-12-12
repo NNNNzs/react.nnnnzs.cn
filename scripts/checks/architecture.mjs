@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
@@ -6,7 +7,12 @@ const errors = [];
 const read = file => readFileSync(file, 'utf8');
 
 // 仅检查入口与当前规则索引，不把历史归档中的示例链接当作现行规范。
-for (const file of ['AGENTS.md', 'CLAUDE.md', 'docs/agent/core.md', 'docs/rules/README.md', 'docs/plans/README.md']) {
+for (const file of [
+  'AGENTS.md', 'CLAUDE.md', 'ARCHITECTURE.md', 'docs/agent/core.md', 'docs/invariants/post.md',
+  'docs/rules/README.md', 'docs/plans/README.md', 'docs/rules/frontend.md', 'docs/rules/backend.md',
+  ...['docs/rules/frontend', 'docs/rules/backend', 'docs/adr'].flatMap(dir =>
+    readdirSync(dir).filter(name => name.endsWith('.md')).map(name => dir + '/' + name)),
+]) {
   const body = read(file).replace(/```[\s\S]*?```/g, '');
   for (const [, target] of body.matchAll(/\]\(([^)]+)\)/g)) {
     if (/^(?:[a-z]+:|#)/i.test(target)) continue;

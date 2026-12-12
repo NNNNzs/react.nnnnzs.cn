@@ -26,3 +26,9 @@
 1. 使用 pnpm 安装锁定依赖。新工作区先按数据库规范生成 Prisma Client。生成客户端无需推送 Schema。
 2. 修改行为时补回归测试。运行 `pnpm verify`，覆盖入口链接、核心依赖、类型、ESLint 和离线测试。离线测试使用 Node.js 22.6+ 的测试文件通配符，测试进程覆盖 DATABASE_URL，禁止依赖真实数据库。
 3. 结构变更同步更新对应规范并在提交说明注明。报告实际运行的测试、失败及未验证项。需要真实环境的验证单列，例如 MySQL 并发回滚、Qdrant 切片、浏览器交互、CDN 和模型调用。
+
+## 专项入口
+
+- [架构与数据流](../../ARCHITECTURE.md)、[ADR](../adr/README.md)、[文章业务不变量](../invariants/post.md)
+- [AI 工程与知识边界](../rules/ai-engineering.md)、[AI 实验台](../designs/ai/ai-lab.md)
+- [部署与缓存](../designs/infra/cache-invalidation.md)、[3D 首页](../designs/homepage/homepage-3d-day-night.md)、[Blender 布局](../designs/homepage/cyberpunk-homepage-room-layout.md)
