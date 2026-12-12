@@ -13,7 +13,8 @@
 
 import type { AuthUser } from '@/types/auth';
 import type { Prisma } from '@/generated/prisma-client/client';
-import { CONFIG_EDIT, FILE_UPLOAD } from '@/constants/permissions';
+import { updateDescriptor as configUpdateRoute } from '@/app/api/config/[id]/route';
+import { FILE_UPLOAD } from '@/constants/permissions';
 import { canViewPost, hasDataPermission } from '@/lib/permission';
 import type { ApiDescriptor } from '@/types/api-descriptor';
 import { hasDraftAssetSelections } from '@/lib/content-draft-assets';
@@ -721,16 +722,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     apiPath: '/api/collection/[id]',
     mcpEnabled: false,
   },
-  // ---- 配置模块（无 descriptor，保持内联）----
-  {
-    code: 'config_update',
-    name: '修改配置',
-    module: 'config',
-    apiPath: '/api/config/[key]',
-    method: 'PUT',
-    mcpEnabled: false,
-    permissionCode: CONFIG_EDIT,
-  },
+  { ...configUpdateRoute, apiPath: '/api/config/[id]', mcpEnabled: false },
   // ---- AI 供应商管理 ----
   { ...aiProvidersGet, apiPath: '/api/config/ai/providers', mcpEnabled: false },
   { ...aiProvidersCreate, apiPath: '/api/config/ai/providers', mcpEnabled: false },

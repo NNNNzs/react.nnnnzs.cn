@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "check:architecture": "node scripts/checks/architecture.mjs",
+    "check:architecture": "node scripts/checks/architecture.mjs && node scripts/checks/imports.mjs",
     "test:offline": "node --import ./scripts/checks/offline.mjs --import tsx --test --test-concurrency=3 \"src/**/*.test.ts\" \"scripts/**/*.test.cjs\"",
     "verify": "pnpm check:architecture && pnpm typecheck && pnpm lint && pnpm test:offline",
     "test:polling": "tsx --test src/lib/polling-load-shedding.test.ts",

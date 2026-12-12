@@ -372,3 +372,7 @@ if (hasPermission(COLLECTION_VIEW)) {
 - **权限码常量**: `src/constants/permissions.ts`（仅代码引用）
 - **权限检查函数**: `src/lib/permission.ts`
 - **权限查询服务**: `src/services/permission.ts`
+
+### 注册表与路由验收
+
+执行 `pnpm test:offline` 会扫描 route.ts 的 descriptor 和多方法导出，核对 API_REGISTRY 的路径、方法、权限、工具名和 handler。素材创建、图片生成和语音工具存在协议专用参数，差异在 scripts/checks/contracts.test.cjs 内逐字段列出。配置编辑使用 /api/config/[id]，发布后按既有流程同步注册表。

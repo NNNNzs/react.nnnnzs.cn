@@ -10,6 +10,15 @@ const eslintConfig = defineConfig([
       "@next/next/no-img-element": "off",
     },
   },
+  {
+    files: ['src/modules/*/domain/**/*.ts', 'src/services/embedding/post-impact.ts', 'src/lib/post-visibility.ts', 'src/lib/cache-impact.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{ group: ['next', 'next/*', 'react', '@prisma/*', '@/lib/prisma', '@/generated/*', '@/app/*'],
+          message: '纯规则不得依赖框架、路由或数据库。' }],
+      }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

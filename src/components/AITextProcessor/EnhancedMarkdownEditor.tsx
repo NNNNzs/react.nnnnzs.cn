@@ -7,7 +7,7 @@
 
 import React, { useState, useRef, useCallback } from 'react';
 import MarkdownEditor from '@/components/MarkdownEditor';
-import AITextProcessor from './index';
+import AITextProcessor from './Processor';
 import type { AIActionType } from '@/lib/ai-text';
 
 interface EnhancedMarkdownEditorProps {
@@ -137,5 +137,5 @@ const EnhancedMarkdownEditor: React.FC<EnhancedMarkdownEditorProps> = ({
 };
 
 export default EnhancedMarkdownEditor;
-export { default as AITextProcessor } from './index';
+export { default as AITextProcessor } from './Processor';
 export type { AIActionType } from '@/lib/ai-text';

@@ -5,6 +5,7 @@
  * DELETE /api/config/[id]
  */
 
+import type { ApiDescriptor } from '@/types/api-descriptor';
 import { NextRequest, NextResponse } from 'next/server';
 import { getConfigById, updateConfig, deleteConfig } from '@/services/config';
 import { PreloadValueError } from '@/services/config';
@@ -12,8 +13,16 @@ import { requirePermission } from '@/lib/permission';
 import { CONFIG_VIEW, CONFIG_EDIT } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import { revalidateTag } from 'next/cache';
-import { isCollectionHomeVisualKey } from '@/services/collection-home-visual';
+import { isCollectionHomeVisualKey } from '@/lib/collection-home-keys';
 
+
+export const updateDescriptor: ApiDescriptor = {
+  code: 'config_update',
+  name: '修改配置',
+  module: 'config',
+  method: 'PUT',
+  permissionCode: CONFIG_EDIT,
+};
 
 /**
  * 获取配置详情

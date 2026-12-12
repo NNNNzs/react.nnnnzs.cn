@@ -11,7 +11,7 @@ import { CONFIG_EDIT } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import type { ApiDescriptor } from '@/types/api-descriptor';
 import { revalidateTag } from 'next/cache';
-import { isCollectionHomeVisualKey } from '@/services/collection-home-visual';
+import { isCollectionHomeVisualKey } from '@/lib/collection-home-keys';
 
 /** 接口自描述信息 */
 export const descriptor: ApiDescriptor = {
