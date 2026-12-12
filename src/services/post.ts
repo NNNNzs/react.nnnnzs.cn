@@ -11,6 +11,7 @@ import type {
 import { Prisma, type TbPost } from '@/generated/prisma-client/client';
 import dayjs from 'dayjs';
 import { createPostVersion } from '@/services/post-version';
+import { postEmbeddingAction } from '@/services/embedding/post-impact';
 import { queueEmbedPost } from '@/services/embedding';
 import { detectChanges } from '@/services/entity-change-detector';
 import { createChangeLogs } from '@/services/entity-change-log';
@@ -641,26 +642,18 @@ export async function updatePost(
   // 内容修订始终保留版本；回收站中的文章在明确恢复前不能重新进入向量检索。
   if (hasContentUpdate && updatedPost.content) {
     await createPostVersion(id, updatedPost.content, createdBy);
+  }
 
-    if (updatedPost.is_delete === 0) {
-      // 异步执行，不阻塞响应
-      (async () => {
-        try {
-          // 添加到向量化队列（使用新的简化向量化服务）
-          await queueEmbedPost({
-            postId: id,
-            title: updatedPost.title || '',
-            content: updatedPost.content || '',
-            hide: updatedPost.hide || '0',
-            priority: 5, // 更新文章优先级略高
-          });
-
-        } catch (error) {
-          console.error(`❌ 文章 ${id} 添加到向量化队列失败:`, error);
-          // 失败不影响文章更新
-        }
-      })();
-    }
+  const action = postEmbeddingAction(existingPost, updatedPost);
+  if (action) {
+    void queueEmbedPost({
+      postId: id,
+      title: updatedPost.title ?? '',
+      content: updatedPost.content,
+      hide: updatedPost.hide ?? '0',
+      priority: 5,
+      action,
+    }).catch(error => console.error(`文章 ${id} 添加到向量化队列失败`, error));
   }
 
   return serializePost(updatedPost);

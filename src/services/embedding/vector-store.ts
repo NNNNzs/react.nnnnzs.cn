@@ -189,7 +189,7 @@ export async function insertVectors(items: VectorDataItem[]): Promise<number> {
  * @param postId 文章ID
  * @returns 如果存在向量数据返回 true，否则返回 false
  */
-export async function hasVectorsByPostId(postId: number): Promise<boolean> {
+export async function hasVectorsByPostId(postId: number, strict = false): Promise<boolean> {
   const client = await getQdrantClient();
   const { COLLECTION_NAME, POST_ID_FIELD } = QDRANT_COLLECTION_CONFIG;
 
@@ -215,6 +215,7 @@ export async function hasVectorsByPostId(postId: number): Promise<boolean> {
     return result.points.length > 0;
   } catch (error) {
     console.error(`❌ 检查文章 ${postId} 的向量数据失败:`, error);
+    if (strict) throw error;
     // 如果查询出错，为了安全起见返回 false，允许重新向量化
     return false;
   }
@@ -443,4 +444,17 @@ export async function deleteVectorsByChunkIds(chunkIds: string[]): Promise<numbe
   } catch (error) {
     throw error;
   }
+}
+
+/** 同步同一文章的所有切片，保留正文向量及其余字段。 */
+export async function updateVectorMetadata(postId: number, title: string, hide: string) {
+  if (!await hasVectorsByPostId(postId, true)) return false;
+  const client = await getQdrantClient();
+  const { COLLECTION_NAME, POST_ID_FIELD, HIDE_FIELD } = QDRANT_COLLECTION_CONFIG;
+  await client.setPayload(COLLECTION_NAME, {
+    wait: true,
+    payload: { title, [HIDE_FIELD]: hide },
+    filter: { must: [{ key: POST_ID_FIELD, match: { value: postId } }] },
+  });
+  return true;
 }

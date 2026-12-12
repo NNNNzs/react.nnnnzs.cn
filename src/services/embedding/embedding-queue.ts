@@ -3,6 +3,8 @@
  * 使用内存队列管理向量化任务
  */
 
+import { mergeEmbeddingActions, syncEmbedding, type EmbedAction } from './post-impact';
+import { deleteVectorsByPostId, updateVectorMetadata } from './vector-store';
 import { getPrisma } from '@/lib/prisma';
 import { simpleEmbedPost, type SimpleEmbedParams } from './simple-embedder';
 import { TaskQueue, type QueueTask } from '@/services/queue/task-queue';
@@ -21,6 +23,7 @@ export enum EmbedStatus {
  * 向量化任务
  */
 export interface EmbedTask {
+  action?: EmbedAction;
   postId: number;
   title: string;
   content: string;
@@ -98,7 +101,14 @@ class EmbeddingQueue {
       title: task.title,
       priority: task.priority,
       addTime: task.addTime,
-    });
+    }, (previous, incoming) => ({
+      ...incoming,
+      priority: Math.min(previous.priority, incoming.priority),
+      payload: {
+        ...incoming.payload,
+        action: mergeEmbeddingActions(previous.payload.action, incoming.payload.action),
+      },
+    }));
   }
 
   /**
@@ -150,14 +160,22 @@ class EmbeddingQueue {
       where: { id: postId, is_delete: 0 },
       select: { title: true, content: true, hide: true },
     });
-    if (!current) return;
-
-    await simpleEmbedPost({
-      postId,
-      title: current.title ?? '',
-      content: current.content,
-      hide: current.hide ?? '0',
-    });
+    if (!current || !current.content.trim()) {
+      await deleteVectorsByPostId(postId);
+    } else {
+      const title = current.title ?? '';
+      const hide = current.hide ?? '0';
+      await syncEmbedding(
+        task.action,
+        () => updateVectorMetadata(postId, title, hide),
+        () => simpleEmbedPost({ postId, title, content: current.content, hide }),
+      );
+      // 生成期间若文章进入回收站，清理在删除之后才写回的向量。
+      const active = await prisma.tbPost.findUnique({
+        where: { id: postId, is_delete: 0 }, select: { id: true },
+      });
+      if (!active) await deleteVectorsByPostId(postId);
+    }
 
     await this.updatePostStatus(postId, EmbedStatus.COMPLETED, {
       ragUpdatedAt: new Date(),
@@ -217,7 +235,7 @@ export const embeddingQueue = new EmbeddingQueue();
 /**
  * 添加文章到向量化队列
  */
-export async function queueEmbedPost(params: SimpleEmbedParams & { priority?: number }): Promise<void> {
+export async function queueEmbedPost(params: SimpleEmbedParams & { priority?: number; action?: EmbedAction }): Promise<void> {
   const prisma = await getPrisma();
 
   // 获取文章信息
@@ -245,6 +263,7 @@ export async function queueEmbedPost(params: SimpleEmbedParams & { priority?: nu
 
   // 添加到队列
   embeddingQueue.add({
+    action: params.action,
     postId: params.postId,
     title: params.title || post.title || '',
     content: params.content || post.content || '',

@@ -24,6 +24,7 @@ flowchart LR
 
 ```typescript
 interface EmbedTask {
+  action?: 'metadata' | 'rebuild';
   postId: number;
   title: string;
   content: string;
@@ -48,7 +49,7 @@ interface EmbedTask {
 
 1. `queueEmbedPost` 读取文章并将 `rag_status` 置为 `pending`，同时清空 `rag_error`。
 2. worker 开始时写入 `processing`。
-3. `simpleEmbedPost` 完成后写入 `completed` 与 `rag_updated_at`。
+3. 按[文章变更矩阵](../../rules/vector-search.md)更新元数据或重建向量，完成后写入 `completed` 与 `rag_updated_at`。
 4. 处理失败由通用队列重试；最终失败写入 `failed` 与错误信息。
 
 队列在内存中，进程重启会丢失等待任务；数据库中的 `rag_status` 用于发现未完成文章，但当前向量适配器没有像图片/TTS 那样的启动恢复扫描。
