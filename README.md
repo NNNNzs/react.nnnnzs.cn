@@ -320,6 +320,7 @@ pnpm analyze:render   # 渲染性能分析
 
 ### 项目文档
 - [设计文档索引](./docs/designs/README.md) - 功能模块设计文档
+- [架构决策记录（ADR）](./docs/adr/README.md) - 已采纳方案、取舍和验收方法
 - [技术参考文档](./docs/reference/README.md) - 技术说明和调试指南
 - [开发计划](./docs/plans/README.md) - 待实施功能计划
 
