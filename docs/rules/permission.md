@@ -238,7 +238,7 @@ export async function POST(request: NextRequest) {
 
 ### API 接口自描述
 
-每个 `route.ts` 文件应导出 `descriptor` 常量，定义接口元数据。**descriptor 是元数据的唯一 Source of Truth**，`api-registry.ts` 通过 import 展开使用，不再重复定义。
+单操作 `route.ts` 导出 `descriptor`，多操作按 `getDescriptor`、`updateDescriptor` 等名称导出（扫描器识别以 `Descriptor` 结尾的导出），定义接口元数据。**descriptor 是元数据的唯一 Source of Truth**，`api-registry.ts` 通过 import 展开使用，不再重复定义。
 
 后台三类配置来源不要混用：
 

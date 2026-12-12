@@ -50,7 +50,7 @@ fix(scope): 简短描述
 
 ### 计划管理
 参考 [计划管理规范](plans-management.md)：
-- 计划完成后及时清理或移至设计文档
+- 计划完成后归档，长期设计另行提炼
 - 保持 `docs/plans/` 目录整洁
 
 ## 🔑 核心概念
@@ -132,10 +132,7 @@ pnpm analyze:bundle   # 包大小分析
 详见：[Git 规范](git-conventions.md)
 
 ### 计划完成后处理
-计划状态变为 **✅ 已完成** 时，**必须**执行清理：
-- 有价值的计划 → 移至 `docs/designs/`
-- 无价值的计划 → 删除
-- 更新 `docs/plans/README.md`
+完成后归档到 `docs/plans/archive/`，更新[计划索引](../plans/README.md)，将长期决策提炼到对应设计文档。
 
 详见：[计划管理](plans-management.md)
 

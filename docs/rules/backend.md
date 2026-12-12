@@ -262,38 +262,11 @@ export async function getPostList(params: {
 
 ### Token 认证
 
-#### 基础 Token 认证
-```typescript
-// src/lib/auth.ts
-import { NextRequest } from 'next/server'
-import { getRedis } from '@/lib/redis'
+#### 带权限码的接口
 
-export const TOKEN_KEY = 'auth_token'
+使用 `requirePermission(request, code)` 校验登录和功能权限，按返回状态处理错误。涉及具体资源时还要复核 `hasDataPermission`，详见[权限规范](permission.md)。公开接口按访问策略单独处理。
 
-/**
- * 从请求中获取用户信息
- */
-export async function getUserFromToken(request: NextRequest) {
-  const token = request.cookies.get(TOKEN_KEY)?.value
-  if (!token) return null
-
-  const redis = await getRedis()
-  const userStr = await redis.get(`token:${token}`)
-  if (!userStr) return null
-
-  return JSON.parse(userStr)
-}
-
-/**
- * 验证用户权限
- */
-export async function checkPermission(request: NextRequest, permissionCode: string) {
-  const user = await getAuthUserFromRequest(request.headers)
-  return Boolean(user?.permissions.includes(permissionCode))
-}
-```
-
-#### 使用 withAuth 中间件（推荐）
+#### 仅需要认证的接口
 
 **推荐方式**：使用 `withAuth` 中间件可以简化认证逻辑，同时支持普通Token和长期Token。
 
