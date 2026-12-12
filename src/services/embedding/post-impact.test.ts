@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { postEmbeddingAction, mergeEmbeddingActions, syncEmbedding } from './post-impact';
+import { postEmbeddingAction, syncEmbedding } from './post-impact';
 
 const post = { title: '标题', hide: '1', content: '原正文', is_delete: 0, rag_status: 'completed', seo_indexable: false, visitors: 1 };
 
@@ -15,9 +15,6 @@ test('公开与改名仅同步元数据，SEO、浏览量和回收站修改不�
 test('正文优先，未完成任务不可降级', () => {
   assert.equal(postEmbeddingAction(post, { ...post, title: '新标题', content: '新正文' }), 'rebuild');
   assert.equal(postEmbeddingAction({ ...post, rag_status: 'failed' }, { ...post, hide: '0' }), 'rebuild');
-  assert.equal(mergeEmbeddingActions(undefined, 'metadata'), 'rebuild');
-  assert.equal(mergeEmbeddingActions('metadata', 'rebuild'), 'rebuild');
-  assert.equal(mergeEmbeddingActions('metadata', 'metadata'), 'metadata');
 });
 
 test('存在向量时跳过模型，缺失时重建，查询错误交给队列重试', async () => {

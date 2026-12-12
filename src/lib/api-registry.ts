@@ -15,7 +15,7 @@ import type { AuthUser } from '@/types/auth';
 import type { Prisma } from '@/generated/prisma-client/client';
 import { updateDescriptor as configUpdateRoute } from '@/app/api/config/[id]/route';
 import { FILE_UPLOAD } from '@/constants/permissions';
-import { canViewPost, hasDataPermission } from '@/lib/permission';
+import { hasDataPermission } from '@/lib/permission';
 import type { ApiDescriptor } from '@/types/api-descriptor';
 import { hasDraftAssetSelections } from '@/lib/content-draft-assets';
 import { z } from 'zod';
@@ -147,39 +147,9 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'create_article',
     handler: async (args, user) => {
-      const { createPost } = await import('@/services/post');
-      const { addPostsToCollection, getCollectionBySlug, getCollectionsByPostId } = await import('@/services/collection');
-      const { collectPostCacheImpact } = await import('@/lib/cache-impact');
-      const { scheduleCacheImpact } = await import('@/services/cache-refresh');
-      const { bestEffortCacheRead } = await import('@/services/cache-impact-snapshot');
+      const { createArticle } = await import('@/modules/post');
       const { collections, ...postArgs } = args;
-
-      const post = await createPost({ ...postArgs, created_by: user.id });
-
-      if (collections) {
-        const tokens = String(collections).split(',').map(s => s.trim()).filter(Boolean);
-        for (const token of tokens) {
-          const num = Number(token);
-          const collectionId = !isNaN(num)
-            ? num
-            : (await getCollectionBySlug(token))?.id;
-
-          if (collectionId) {
-            await addPostsToCollection(collectionId, [post.id], user.id);
-          }
-        }
-      }
-
-      scheduleCacheImpact(collectPostCacheImpact({
-        kind: 'create',
-        after: post,
-        afterCollections: await bestEffortCacheRead(
-          `post:${post.id}:mcp-create-collections`,
-          () => getCollectionsByPostId(post.id),
-          [],
-        ),
-      }));
-      return post;
+      return createArticle(user, postArgs, String(collections ?? ''));
     },
   },
   {
@@ -494,7 +464,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'update_article',
     handler: async (args, user) => {
-      const { editArticle } = await import('@/services/edit-article');
+      const { editArticle } = await import('@/modules/post');
       const { id, add_to_collections, remove_from_collections, ...data } = args;
       return editArticle(user, Number(id), data, {
         add: String(add_to_collections ?? ''),
@@ -509,28 +479,8 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'delete_article',
     handler: async (args, user) => {
-      const { getPostByIdIncludingDeleted, deletePost } = await import('@/services/post');
-      const { getCollectionsByPostId } = await import('@/services/collection');
-      const { collectPostCacheImpact } = await import('@/lib/cache-impact');
-      const { scheduleCacheImpact } = await import('@/services/cache-refresh');
-      const { bestEffortCacheRead } = await import('@/services/cache-impact-snapshot');
-      const postId = args.id as number;
-      const post = await getPostByIdIncludingDeleted(postId);
-      const beforeCollections = await bestEffortCacheRead(
-        `post:${postId}:mcp-before-delete-collections`,
-        () => getCollectionsByPostId(postId),
-        [],
-      );
-      const success = await deletePost(postId);
-      if (success && post) {
-        scheduleCacheImpact(collectPostCacheImpact({
-          kind: 'delete',
-          before: post,
-          after: null,
-          beforeCollections,
-        }));
-      }
-      return { success, post: post && canViewPost(user, post) ? post : null };
+      const { deleteArticle } = await import('@/modules/post');
+      return deleteArticle(user, getPositiveId(args, '文章'));
     },
     getOwnerId: (resource) => (resource as { created_by?: number })?.created_by,
   },

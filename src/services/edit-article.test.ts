@@ -14,6 +14,7 @@ const post = {
 };
 const events: string[] = [];
 const tx = {
+  $queryRaw: async () => [],
   tbPost: {
     findUnique: ({ where }: { where: { id: number } }) => where.id === 1 ? post : { ...post, created_by: 8 },
     update: ({ data }: { data: object }) => { events.push('post'); return { ...post, ...data }; },
@@ -28,6 +29,7 @@ const tx = {
 };
 
 globalThis.prisma = {
+  tbPostIndexJob: {},
   contentTopic: {}, contentDraft: {}, contentDraftSlide: {}, contentAsset: {},
   tbAiTemplate: {}, tbAiTemplateVersion: {}, tbPost: { fields: { slug: true } },
   tbUserRole: { findMany: () => [{ role_id: 1 }] },

@@ -5,7 +5,7 @@
 ## 一篇文章从保存到召回
 
 1. 后台 PUT、PATCH 与 MCP 的 update_article 分别在入口做认证和参数校验。MCP 注册表把工具映射到服务，不需要向本站发 HTTP 请求。
-2. [共享编辑服务](src/services/edit-article.ts) 读取作者并检查数据范围，在同一事务内写正文、合集、计数、审计和版本。失败时事务回滚。
+2. [共享编辑服务](src/modules/post/application.ts) 读取作者并检查数据范围，在同一事务内写正文、合集、计数、审计、版本和索引任务。失败时事务回滚。
 3. 对公开状态有影响时，[缓存策略](src/lib/cache-impact.ts) 根据前后快照计算路径与标签，[刷新服务](src/services/cache-refresh.ts) 负责框架缓存、源站校验和 CDN。数据库提交与外部刷新之间存在时间差。
 4. [向量策略](src/services/embedding/post-impact.ts) 区分重建、同步元数据和跳过。Qdrant 提供候选，公开检索必须回查 MySQL 的可收录状态。详见[文章不变量](docs/invariants/post.md)。
 

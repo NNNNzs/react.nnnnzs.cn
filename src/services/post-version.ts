@@ -118,27 +118,3 @@ export async function getCurrentVersion(postId: number): Promise<number> {
 
   return maxVersion?.version || 0;
 }
-
-/**
- * 回滚到指定版本
- * 回滚本质：使用指定版本的内容生成新版本
- * 
- * @param postId 文章ID
- * @param targetVersion 目标版本号
- * @param createdBy 创建人ID（可选）
- * @returns 新创建的版本记录
- */
-export async function rollbackToVersion(
-  postId: number,
-  targetVersion: number,
-  createdBy?: number
-): Promise<TbPostVersion> {
-  // 获取目标版本的内容
-  const targetVersionRecord = await getPostVersion(postId, targetVersion);
-  if (!targetVersionRecord) {
-    throw new Error(`版本 ${targetVersion} 不存在`);
-  }
-
-  // 使用目标版本的内容创建新版本
-  return createPostVersion(postId, targetVersionRecord.content, createdBy);
-}

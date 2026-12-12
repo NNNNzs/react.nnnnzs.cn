@@ -152,3 +152,7 @@ import { prisma } from '@/lib/prisma';
 最后更新：2026-08-13。
 
 `prisma/schema/persona.prisma` 中的 `TbPersonaRun` 和 `TbPersonaVersion` 是旧版会话整理流程留下的历史表，当前博客运行时不再使用。保留 Prisma 模型以避免同步时删除包含历史记录的表；相关旧提示词、场景绑定和 `persona.policy` 配置已从开发库清理。
+
+### 文章索引任务
+
+TbPostIndexJob 使用 post_id 主键合并任务，按 state 与 available_at 扫描。写入顺序为文章行、版本或关联、索引任务。版本分配前锁定文章行；数据库原有普通版本索引仍保留，外部写入不得绕过此锁。详见[发布、验证和回退](../designs/vector/queue.md)。

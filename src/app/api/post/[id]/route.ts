@@ -8,17 +8,13 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getPostById, getPostByIdIncludingDeleted, getPostByTitle, deletePost } from '@/services/post';
-import { editArticle, EditArticleError } from '@/services/edit-article';
+import { getPostById, getPostByTitle } from '@/services/post';
+import { editArticle, deleteArticle, EditArticleError } from '@/modules/post';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { canViewPost, requirePermission, hasDataPermission } from '@/lib/permission';
+import { canViewPost, requirePermission } from '@/lib/permission';
 import { POST_VIEW, POST_EDIT, POST_DELETE } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import type { ApiDescriptor } from '@/types/api-descriptor';
-import { getCollectionsByPostId } from '@/services/collection';
-import { collectPostCacheImpact } from '@/lib/cache-impact';
-import { scheduleCacheImpact } from '@/services/cache-refresh';
-import { bestEffortCacheRead } from '@/services/cache-impact-snapshot';
 
 /** 获取文章详情接口描述 */
 export const getDescriptor: ApiDescriptor = {
@@ -218,37 +214,12 @@ export async function DELETE(
     const { id } = await context.params;
     const postId = Number(id);
 
-    // 先获取文章信息用于清除缓存和数据权限检查
-    const post = await getPostByIdIncludingDeleted(postId);
-    if (!post || post.is_delete !== 0) {
-      return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
-    }
-
-    // 检查数据权限
-    if (!hasDataPermission(user, POST_DELETE, post.created_by)) {
-      return NextResponse.json(errorResponse('无权限删除此文章'), { status: 403 });
-    }
-    const beforeCollections = await bestEffortCacheRead(
-      `post:${postId}:before-delete-collections`,
-      () => getCollectionsByPostId(postId),
-      [],
-    );
-
-    const success = await deletePost(postId);
-
-    if (!success) {
-      return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
-    }
-
-    scheduleCacheImpact(collectPostCacheImpact({
-      kind: 'delete',
-      before: post,
-      after: null,
-      beforeCollections,
-    }));
-
+    await deleteArticle(user, postId);
     return NextResponse.json(successResponse(null, '删除成功'));
   } catch (error) {
+    if (error instanceof EditArticleError) {
+      return NextResponse.json(errorResponse(error.message), { status: error.status });
+    }
     console.error('删除文章失败:', error);
     return NextResponse.json(errorResponse('删除文章失败'), { status: 500 });
   }

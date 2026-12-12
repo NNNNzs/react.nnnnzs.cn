@@ -12,6 +12,7 @@ ADR 记录已经做出或正在讨论的架构选择：为什么选、放弃了�
 | 0002 | [有限预生成 + ISR，分开处理源站预热与 CDN](0002-bounded-prerender-and-isr.md) | 已采纳 |
 | 0003 | [Qdrant 做候选检索，MySQL 决定文章可见性和收录状态](0003-qdrant-and-post-visibility.md) | 已采纳 |
 | 0004 | [进程内队列做调度，业务表记录状态](0004-in-process-task-queue.md) | 已采纳 |
+| 0005 | [文章索引按数据库指针发布](0005-post-index-publication.md) | 提议 |
 
 ## 维护方式
 

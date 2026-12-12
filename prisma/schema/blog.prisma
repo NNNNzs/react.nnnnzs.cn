@@ -226,3 +226,18 @@ model TbEntityChangeLog {
   @@index([created_at], name: "idx_created_at")
   @@map("tb_entity_change_log")
 }
+
+// 每篇文章一条合并式 Outbox。active_generation 为空时兼容历史数字 ID 切片。
+model TbPostIndexJob {
+  post_id           Int       @id
+  action            String    @db.VarChar(16)
+  state             String    @db.VarChar(16)
+  active_generation String?   @db.VarChar(36)
+  lease             String?   @db.VarChar(36)
+  available_at      DateTime  @db.DateTime(3)
+  attempts          Int       @default(0)
+  updated_at        DateTime  @updatedAt @db.DateTime(3)
+
+  @@index([state, available_at])
+  @@map("tb_post_index_job")
+}

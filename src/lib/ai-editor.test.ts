@@ -6,6 +6,7 @@ import redis from './redis';
 import { EDITOR_TIMEOUT_MS } from './ai-editor-quota';
 
 globalThis.prisma = {
+  tbPostIndexJob: {},
   contentTopic: {}, contentDraft: {}, contentDraftSlide: {}, contentAsset: {},
   tbPost: { fields: { slug: true } }, tbAiTemplateVersion: {},
   tbUserRole: { findMany: ({ where }: { where: { user_id: number } }) => where.user_id === 7 ? [{ role_id: 1 }] : [] },

@@ -6,10 +6,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { embedPost } from '@/services/embedding';
-import {
-  getTokenFromRequest,
-  validateToken,
-} from '@/lib/auth';
+import { requirePermission, hasDataPermission } from '@/lib/permission';
+import { POST_EDIT } from '@/constants/permissions';
+import { getPostByIdIncludingDeleted } from '@/services/post';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 
 /**
@@ -27,13 +26,8 @@ const embedPostSchema = z.object({
  */
 export async function POST(request: NextRequest) {
   try {
-    // 验证Token
-    const token = getTokenFromRequest(request.headers);
-    const user = token ? await validateToken(token) : null;
-
-    if (!user) {
-      return NextResponse.json(errorResponse('未授权'), { status: 401 });
-    }
+    const check = await requirePermission(request, POST_EDIT);
+    if ('error' in check) return NextResponse.json(errorResponse(check.error), { status: check.status });
 
     const body = await request.json();
 
@@ -51,6 +45,11 @@ export async function POST(request: NextRequest) {
 
     const { postId, title, content, hide } = validationResult.data;
 
+    const post = await getPostByIdIncludingDeleted(postId);
+    if (!post || post.is_delete) return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
+    if (!hasDataPermission(check.user, POST_EDIT, post.created_by)) {
+      return NextResponse.json(errorResponse('无权限操作此文章'), { status: 403 });
+    }
     // 执行向量化
     const result = await embedPost({
       postId,

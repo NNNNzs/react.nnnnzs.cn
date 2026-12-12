@@ -16,10 +16,6 @@ export function postEmbeddingAction(before: Article, after: Article): EmbedActio
   return before.rag_status === 'completed' ? 'metadata' : 'rebuild';
 }
 
-export function mergeEmbeddingActions(a?: EmbedAction, b?: EmbedAction): EmbedAction {
-  return a === 'metadata' && b === 'metadata' ? 'metadata' : 'rebuild';
-}
-
 export async function syncEmbedding(
   action: EmbedAction | undefined,
   updateMetadata: () => Promise<boolean>,

@@ -9,7 +9,7 @@
 | 首次开发 | [项目概述](../rules/project-overview.md)、[目录](../rules/directory-structure.md)、[环境](../rules/environment-variables.md)、[命令](../rules/package-management.md) |
 | 页面与后台 | [前端](../rules/frontend.md)、[Ant Design](../rules/antd-v6-migration.md)、[昼夜主题](../designs/homepage/day-night-style-system.md) |
 | API、MCP、Agent 工具 | [后端](../rules/backend.md)、[权限和 descriptor](../rules/permission.md)、[Skills](../rules/agent-skills.md) |
-| 文章编辑 | [共享事务](../../src/services/edit-article.ts)、[向量变更矩阵](../rules/vector-search.md)、[缓存](../designs/infra/cache-invalidation.md)、[SEO](../designs/infra/seo-indexing.md) |
+| 文章编辑 | [共享事务](../../src/modules/post/application.ts)、[向量变更矩阵](../rules/vector-search.md)、[缓存](../designs/infra/cache-invalidation.md)、[SEO](../designs/infra/seo-indexing.md) |
 | 数据库与队列 | [数据库](../rules/database.md)、[通用队列](../designs/infra/task-queue.md)、[向量队列](../designs/vector/queue.md) |
 | 结构、规范与计划 | [代码风格](../rules/code-style.md)、[提交约定](../rules/git-conventions.md)、[计划管理](../rules/plans-management.md)、[全部规范](../rules/README.md) |
 

@@ -19,6 +19,9 @@ export async function registerNodeInstrumentation() {
     return !!post && isIndexablePost(post) && post.path === path && getPostCacheVersion(post) === version;
   };
 
+  const { embeddingQueue } = await import('@/services/embedding/embedding-queue');
+  embeddingQueue.start();
+
   // 初始化图片生成队列
   const { imageGenerationQueue, setImageGenerationRecoverySnapshot } = await import('@/services/image-gen-job');
   const { recoverStaleJobs } = await import('@/services/ai-job');
