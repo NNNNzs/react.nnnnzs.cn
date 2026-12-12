@@ -139,7 +139,11 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: 记录构建开始时间
+        run: echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: 构建并推送 Docker 镜像
+        id: image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -155,10 +159,38 @@ jobs:
             VERSION=${{ steps.version.outputs.VERSION }}
             BUILD_DATE=${{ steps.version.outputs.BUILD_DATE }}
             COMMIT_SHA=${{ steps.version.outputs.SHORT_SHA }}
+            BUILD_PREGENERATE_RECENT_POSTS=${{ vars.BUILD_PREGENERATE_RECENT_POSTS }}
+            BUILD_PREGENERATE_HOT_POSTS=${{ vars.BUILD_PREGENERATE_HOT_POSTS }}
             DATABASE_URL=${{ secrets.DATABASE_URL }}
             REDIS_HOST=${{ secrets.REDIS_HOST }}
             REDIS_PORT=${{ secrets.REDIS_PORT }}
             REDIS_DB=${{ secrets.REDIS_DB }}
+
+      - name: 汇总构建耗时和产物体积
+        continue-on-error: true
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+          BUILD_REF: ${{ fromJSON(steps.image.outputs.metadata)['buildx.build.ref'] }}
+        run: |
+          {
+            echo "### 构建指标"
+            echo "- Docker 构建与推送耗时 $(( $(date +%s) - BUILD_START )) 秒"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 只提取固定格式的数字，构建日志可能包含敏感配置。
+          metrics=$(docker buildx history logs --progress=plain "${BUILD_REF##*/}" 2>&1 |
+            sed -nE 's/^.* (NEXT_(BUILD_SECONDS|STANDALONE_KIB|STATIC_KIB|ARTICLES)=[0-9]+)$/\1/p') || true
+          for key in BUILD_SECONDS STANDALONE_KIB STATIC_KIB ARTICLES; do
+            value=$(awk -F= -v key="NEXT_$key" '$1 == key {print $2}' <<< "$metrics" | tail -1)
+            echo "- NEXT_$key ${value:-未采集（检查构建缓存或日志）}" >> "$GITHUB_STEP_SUMMARY"
+          done
+          # Buildx 直接推送，按 digest 读取 linux/amd64 的压缩层大小，无需拉取镜像。
+          manifest=$(docker buildx imagetools inspect --raw "$IMAGE_NAME@$DIGEST")
+          if jq -e '.manifests' <<< "$manifest" >/dev/null; then
+            platform=$(jq -er 'first(.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest)' <<< "$manifest")
+            manifest=$(docker buildx imagetools inspect --raw "$IMAGE_NAME@$platform")
+          fi
+          bytes=$(jq -er '[.layers[].size] | add' <<< "$manifest")
+          echo "- Linux amd64 镜像压缩层合计 $bytes 字节" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 服务器部署
         uses: appleboy/ssh-action@v1.0.3

@@ -27,6 +27,10 @@ async function request(action, timeout) {
     const body = await response.text();
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     console.log(body);
+    if (action === 'warm-deploy') {
+      const { coreFailures } = JSON.parse(body);
+      if (coreFailures?.length) console.warn(`[部署缓存] 核心页面预热失败或超时：${coreFailures.join(', ')}`);
+    }
   } catch (error) {
     console.warn(`[部署缓存] ${action} 失败：${error.message}`);
   }

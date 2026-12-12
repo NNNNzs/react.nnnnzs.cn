@@ -35,7 +35,11 @@ src/
 │   │   └── image-gen/            # AI 图片生成 API（GPT Image 2）
 │   │       └── route.ts          # 文生图/图文编辑（POST）
 │   ├── .well-known/              # OAuth 发现端点
-│   ├── [year]/[month]/[date]/[title]/  # 博客文章页面
+│   ├── page.tsx                  # 首页首屏 ISR
+│   ├── HomePage.tsx              # 首页和分页共用的服务端组件
+│   ├── home/paged/               # 首页 pageNum 查询的内部重写目标
+│   ├── post/[slug]/              # 文章固定链接、有限预生成和按需 ISR
+│   ├── [year]/[month]/[date]/[title]/  # 日期旧地址兼容与重定向
 │   ├── collections/[slug]/       # 合集详情页
 │   ├── timeline/                 # 时间线页面
 │   ├── categories/               # 分类页面
@@ -147,6 +151,9 @@ src/
 │   ├── mcp/                      # MCP 资源、Prompt 与能力注册器
 │   │   └── register-mcp-prompts.ts # 按 metadata 动态注册 AI Lab MCP Prompts
 │   ├── post.ts                   # 文章 CRUD 操作
+│   ├── post-preload.ts           # 构建与部署共用的最近、热门文章查询
+│   ├── deploy-cache.ts           # 部署缓存清单与阶段编排
+│   ├── warmup.ts                 # 源站预热并发、超时和统计
 │   ├── collection.ts             # 合集 CRUD 操作
 │   ├── user.ts                   # 用户操作
 │   ├── auth.ts                   # 认证服务

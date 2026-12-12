@@ -5,7 +5,15 @@ const nextConfig: NextConfig = {
   cacheHandler: process.env.NODE_ENV === "development"
     ? undefined
     : require.resolve("./next-cache-handler.cjs"),
-  /* config options here */
+  // 只限制 Next 服务端入口的文件追踪，页面和 API 的独立运行依赖仍由各自的清单决定。
+  // public、Prisma 和部署脚本由 Docker runner 单独复制。
+  outputFileTracingExcludes: {
+    "next-server": [
+      "./assets/**/*", "./docs/**/*", "./performance/**/*", "./scripts/**/*",
+      "./public/**/*", "./prisma/**/*", "./src/**/*", "./*.md", "./*.yaml",
+      "./*.yml", "./*.tsbuildinfo", "./Dockerfile*",
+    ],
+  },
   reactCompiler: true,
   async headers() {
     const privateRouteHeaders = [
@@ -29,16 +37,26 @@ const nextConfig: NextConfig = {
     });
   },
   async rewrites() {
-    return [
-      {
-        source: '/.well-known/oauth-protected-resource/:path*',
-        destination: '/api/oauth-protected-resource/:path*',
-      },
-      {
-        source: '/.well-known/oauth-authorization-server',
-        destination: '/api/oauth-authorization-server',
-      },
-    ];
+    return {
+      beforeFiles: [
+        {
+          source: '/',
+          has: [{ type: 'query', key: 'pageNum' }],
+          destination: '/home/paged',
+        },
+      ],
+      afterFiles: [
+        {
+          source: '/.well-known/oauth-protected-resource/:path*',
+          destination: '/api/oauth-protected-resource/:path*',
+        },
+        {
+          source: '/.well-known/oauth-authorization-server',
+          destination: '/api/oauth-authorization-server',
+        },
+      ],
+      fallback: [],
+    };
   },
   // instrumentation hook 在 Next.js 16 中默认启用，无需配置
   turbopack: {

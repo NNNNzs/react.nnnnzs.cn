@@ -31,6 +31,29 @@ const childScript = `
   const implicitTag = encodeCacheTag(NEXT_CACHE_IMPLICIT_TAG_ID + route);
   async function main() {
     const cache = createCache();
+    if (action.startsWith('built-')) {
+      let checks = 0;
+      globalThis[Symbol.for('nnnnzs.verify-built-post')] = async (id, path, version) => {
+        checks++;
+        assert.deepEqual([id, path, version], [1, route, 'a'.repeat(64)]);
+        return action !== 'built-changed';
+      };
+      await fs.mkdir(serverDistDir + '/app/post', { recursive: true });
+      const file = serverDistDir + '/app' + route;
+      await fs.writeFile(file + '.html', article.html);
+      await fs.writeFile(file + '.rsc', article.rscData);
+      if (action === 'built-changed' || action === 'built-invalidated') {
+        assert.equal(await cache.get(route, context), null);
+        assert.equal(checks, action === 'built-changed' ? 1 : 0);
+        return;
+      }
+      assert.equal((await cache.get(route, context)).value.html, article.html);
+      assert.deepEqual((await createCache().get(route, context)).value.rscData, article.rscData);
+      assert.equal(checks, 1);
+      await cache.revalidateTag(['post:1'], { expire: 0 });
+      assert.equal(await cache.get(route, context), null);
+      return;
+    }
     if (action === 'write') {
       assert.equal(await cache.get(route, context), null);
       await cache.set(route, article, { cacheControl });
@@ -131,4 +154,11 @@ test('failed invalidation persistence disables reads and discards the unsafe nam
   run('write');
   run('fail-invalidations');
   run('miss');
+});
+
+test('预生成 HTML 与 RSC 首次核对版本，失效或重启后不会恢复旧快照', (t) => {
+  const { run } = fixture(t);
+  run('built-changed');
+  run('built-match');
+  run('built-invalidated');
 });

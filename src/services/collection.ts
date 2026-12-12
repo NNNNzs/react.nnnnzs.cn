@@ -109,7 +109,7 @@ export async function getCollectionList(
  * 获取合集首页的档案盒与展开目录数据。
  * 每个合集只携带前 11 篇可见文章，避免把正文或完整文章对象传给客户端。
  */
-export async function getCollectionShowcaseList(articleLimit = 11): Promise<CollectionShowcaseItem[]> {
+export async function getCollectionShowcaseList(articleLimit = 11, collectionLimit?: number): Promise<CollectionShowcaseItem[]> {
   const prisma = await getPrisma();
   const data = await prisma.tbCollection.findMany({
     where: {
@@ -117,6 +117,7 @@ export async function getCollectionShowcaseList(articleLimit = 11): Promise<Coll
       status: 1,
     },
     orderBy: [{ sort_order: 'desc' }, { id: 'asc' }],
+    take: collectionLimit,
     include: {
       collectionPosts: {
         where: {

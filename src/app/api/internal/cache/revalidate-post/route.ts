@@ -4,6 +4,8 @@ import { collectPostCacheImpact } from '@/lib/cache-impact';
 import { isAuthorizedInternalCacheRequest } from '@/lib/internal-cache-auth';
 import { getLegacyPostPaths } from '@/lib/post-path';
 import { getPrisma } from '@/lib/prisma';
+import { bestEffortCacheRead } from '@/services/cache-impact-snapshot';
+import { getCollectionsByPostId } from '@/services/collection';
 import { serializePost } from '@/services/post';
 import { scheduleCacheImpact } from '@/services/cache-refresh';
 
@@ -31,12 +33,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ status: false, message: '文章或旧链接不存在' }, { status: 404 });
   }
 
+  const collections = await bestEffortCacheRead(
+    `post:${post.id}:permalink-collections`,
+    () => getCollectionsByPostId(post.id),
+    [],
+  );
   const after = serializePost(post);
   const before = { ...after, path: parsed.data.previousPath };
   scheduleCacheImpact(collectPostCacheImpact({
     kind: 'update',
     before,
     after,
+    beforeCollections: collections,
+    afterCollections: collections,
     changedFields: ['path'],
   }));
   return NextResponse.json({ status: true });

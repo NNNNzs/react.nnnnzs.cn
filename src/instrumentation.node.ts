@@ -6,6 +6,19 @@
  */
 
 export async function registerNodeInstrumentation() {
+  // 构建和启动之间文章可能已修改、改名或隐藏。仅首次采用镜像内的文章时校验。
+  const verify = Symbol.for('nnnnzs.verify-built-post');
+  const runtime = globalThis as typeof globalThis & {
+    [verify]?: (id: number, path: string, version: string) => Promise<boolean>;
+  };
+  runtime[verify] = async (id, path, version) => {
+    const { getPostById } = await import('@/services/post');
+    const { getPostCacheVersion } = await import('@/lib/post-cache-version');
+    const { isIndexablePost } = await import('@/lib/post-visibility');
+    const post = await getPostById(id);
+    return !!post && isIndexablePost(post) && post.path === path && getPostCacheVersion(post) === version;
+  };
+
   // 初始化图片生成队列
   const { imageGenerationQueue, setImageGenerationRecoverySnapshot } = await import('@/services/image-gen-job');
   const { recoverStaleJobs } = await import('@/services/ai-job');

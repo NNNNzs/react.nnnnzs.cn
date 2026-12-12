@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test:polling": "tsx --test src/lib/polling-load-shedding.test.ts",
     "test:collection-visual": "tsx --test src/lib/collection-visual.test.ts",
-    "test:cache-impact": "tsx --test src/lib/cache-impact.test.ts src/services/tencent-cdn.test.ts && node --test scripts/next-cache-handler.test.cjs",
+    "test:cache-impact": "tsx --test src/lib/cache-impact.test.ts src/services/post-preload.test.ts src/services/tencent-cdn.test.ts && node --test scripts/next-cache-handler.test.cjs",
     "test:seo": "tsx --test src/lib/seo-content.test.ts",
     "seo:audit": "tsx --env-file=.env scripts/seo-audit.ts",
     "post:permalinks": "tsx scripts/db/migrate-post-permalinks.ts",

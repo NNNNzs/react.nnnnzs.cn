@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import HomePageClient from '@/components/HomePageClient';
 import type { Post } from '@/types';
 import type { BookshelfCollection } from '@/components/cyberpunk/furniture/types';
@@ -25,7 +25,6 @@ export default function HomePageContainer({
   collections,
 }: HomePageContainerProps) {
   const router = useRouter();
-  const searchParams = useSearchParams();
 
   /**
    * 加载更多
@@ -37,12 +36,12 @@ export default function HomePageContainer({
       page_num: nextPageNum,
       loaded_count: posts.length,
     });
-    const params = new URLSearchParams(searchParams.toString());
+    const params = new URLSearchParams(window.location.search);
     params.set('pageNum', String(nextPageNum));
 
     // 使用 replace 更新 URL，触发服务端重新渲染
     router.replace(`/?${params.toString()}`, { scroll: false });
-  }, [currentPageNum, posts.length, router, searchParams]);
+  }, [currentPageNum, posts.length, router]);
 
   // 计算是否还有更多数据
   const hasMore = posts.length < total;

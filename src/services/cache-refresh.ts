@@ -19,8 +19,8 @@ function originUrl(path: string, base = process.env.CACHE_ORIGIN_URL || `http://
   return url;
 }
 
-export function requestCacheOrigin(path: string, fetchOrigin = fetch, signal?: AbortSignal, origin?: string) {
-  const timeout = AbortSignal.timeout(10_000);
+export function requestCacheOrigin(path: string, fetchOrigin = fetch, signal?: AbortSignal, origin?: string, timeoutMs = 10_000) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return fetchOrigin(originUrl(path, origin), {
     cache: 'no-store',
     redirect: 'manual',

@@ -12,7 +12,7 @@ const { encodeCacheTag } = require('next/dist/server/lib/encode-cache-tag');
 const { NEXT_CACHE_IMPLICIT_TAG_ID, NEXT_CACHE_TAGS_HEADER } = require('next/dist/lib/constants');
 
 const articlePath = /^\/post\/(?=[a-z0-9-]{1,60}$)(?!\d+$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const articleMarker = /<meta\b[^>]*\bdata-post-id="(\d+)"[^>]*\bdata-post-cache-version="[a-f0-9]{64}"/;
+const articleMarker = /<meta\b[^>]*\bdata-post-id="(\d+)"[^>]*\bdata-post-cache-version="([a-f0-9]{64})"/;
 const stores = new Map();
 const cacheControls = new SharedCacheControls({ routes: {}, dynamicRoutes: {} });
 
@@ -40,7 +40,7 @@ function openStore(directory) {
   const active = path.join(directory, '.active');
   const journal = path.join(directory, 'invalidations.json');
   const store = {
-    directory, journal, generation: 0, tags: new Map(),
+    directory, journal, generation: 0, tags: new Map(), verifiedBuildPages: new Map(),
     enabled: false, pending: 0, journalWrite: Promise.resolve(),
   };
   try {
@@ -117,6 +117,23 @@ class ArticleCacheHandler {
     this.defaultCache.resetRequestCache();
   }
 
+  async getBuiltPage(key, context) {
+    const store = this.store;
+    const entry = await this.defaultCache.get(key, context);
+    const marker = entry?.value?.html?.match(articleMarker);
+    if (!marker || (entry.value.status ?? 200) !== 200) return null;
+    const [, id, version] = marker;
+    // 镜像内的页面属于第 0 代，不能在文章被隐藏或改名后回退到构建快照。
+    const tags = entryTags(key, entry.value, id);
+    if (wasInvalidated(store, tags, 0)) return null;
+    if (store.verifiedBuildPages.get(key) !== version) {
+      const verify = globalThis[Symbol.for('nnnnzs.verify-built-post')];
+      if (!verify || !await verify(Number(id), key, version)) return null;
+      store.verifiedBuildPages.set(key, version);
+    }
+    return store.enabled && !wasInvalidated(store, tags, 0) ? entry : null;
+  }
+
   async get(key, context) {
     const store = this.store;
     if (!store || context.kind !== 'APP_PAGE' || !articlePath.test(key)) {
@@ -126,7 +143,12 @@ class ArticleCacheHandler {
     if (!store.enabled) return null;
     try {
       await store.journalWrite;
-      const entry = deserialize(await disk.readFile(entryFile(store, key)));
+      const data = await disk.readFile(entryFile(store, key)).catch((error) => {
+        if (missing(error)) return null;
+        throw error;
+      });
+      if (!data) return await this.getBuiltPage(key, context);
+      const entry = deserialize(data);
       if (!store.enabled || entry.value?.kind !== 'APP_PAGE' || !entry.cacheControl) return null;
       const newerTags = entry.tags.map((tag) => store.tags.get(tag))
         .filter((tag) => tag && tag.generation > entry.generation);

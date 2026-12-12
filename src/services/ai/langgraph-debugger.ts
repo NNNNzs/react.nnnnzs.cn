@@ -61,7 +61,7 @@ function isLangGraphDebugEnabled(): boolean {
 function getLogDirectory(): string {
   const configuredDirectory = process.env.LANGGRAPH_DEBUG_DIR?.trim();
   return configuredDirectory
-    ? resolve(process.cwd(), configuredDirectory)
+    ? resolve(/* turbopackIgnore: true */ process.cwd(), configuredDirectory)
     : join(process.cwd(), DEFAULT_LOG_DIRECTORY);
 }
 

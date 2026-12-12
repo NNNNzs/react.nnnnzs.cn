@@ -352,7 +352,7 @@ test('deployment warms entries and collections before the ordered and deduplicat
     const id = first + index;
     return { id, path: `/2026/07/31/${id}` };
   });
-  const [entries, collections, articles] = buildDeployWarmupStages(items(1, 32), [
+  const [entries, collections, articles] = buildDeployWarmupStages(items(1, 30), [
     { slug: '合集', articles: items(29, 22) },
     { slug: 'series-2', articles: items(100, 21) },
   ]);

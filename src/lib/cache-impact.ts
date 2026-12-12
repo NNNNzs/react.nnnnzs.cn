@@ -71,7 +71,6 @@ export const PUBLIC_PAGE_PATHS = {
   sitemap: '/sitemap.xml',
 } as const;
 
-export const DEPLOY_WARMUP_HOME_POSTS = 30;
 export const DEPLOY_WARMUP_COLLECTION_POSTS = 20;
 
 const DETAIL_FIELDS = new Set(['content', 'description', 'cover', 'layout']);
@@ -90,12 +89,12 @@ const INTERNAL_FIELDS = new Set([
 ]);
 
 export function buildDeployWarmupStages(
-  home: Array<{ id: number; path: string }>,
+  selected: Array<{ id: number; path: string }>,
   collections: Array<{ slug: string; articles: Array<{ id: number; path: string }> }>,
 ) {
   const posts = new Map<number, string>();
   const candidates = [
-    ...home.slice(0, DEPLOY_WARMUP_HOME_POSTS),
+    ...selected,
     ...collections.flatMap((item) => item.articles.slice(0, DEPLOY_WARMUP_COLLECTION_POSTS)),
   ];
   for (const { id, path } of candidates) {
@@ -107,7 +106,7 @@ export function buildDeployWarmupStages(
       PUBLIC_PAGE_PATHS.categoriesIndex, PUBLIC_PAGE_PATHS.tagsIndex,
     ],
     collections.map(({ slug }) => publicRoute.collection(slug)),
-    [...posts.values()],
+    unique(posts.values()),
   ];
 }
 

@@ -66,15 +66,14 @@ RUN mkdir -p public && \
     echo "{\"version\":\"${VERSION}\",\"buildDate\":\"${BUILD_DATE}\",\"commitSha\":\"${COMMIT_SHA}\"}" > public/version.json && \
     cat public/version.json
 
-# 构建 Next.js 应用
-RUN pnpm build
-
-# 清理开发依赖，只保留生产依赖
-# 注意：Prisma Client 已生成到 src/generated，不受 prune 影响
-# 设置 CI=true 以允许在非交互式环境中运行 prune
-ENV CI=true
-RUN pnpm prune --prod
-
+# 构建期文章上限由发布工作流传入，空值使用应用默认值。
+ARG BUILD_PREGENERATE_RECENT_POSTS
+ARG BUILD_PREGENERATE_HOT_POSTS
+RUN start=$(date +%s) && pnpm build && \
+    echo "NEXT_BUILD_SECONDS=$(($(date +%s) - start))" && \
+    echo "NEXT_STANDALONE_KIB=$(du -sk .next/standalone | cut -f1)" && \
+    echo "NEXT_STATIC_KIB=$(du -sk .next/static | cut -f1)" && \
+    node -e "console.log('NEXT_ARTICLES=' + Object.keys(require('./.next/prerender-manifest.json').routes).filter(p => p.startsWith('/post/')).length)"
 
 # ===== 阶段 3: 生产运行 =====
 FROM node:22-alpine AS runner
