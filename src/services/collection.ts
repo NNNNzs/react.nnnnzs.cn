@@ -27,6 +27,8 @@ import {
   getPublicCollectionArticleCounts,
   refreshCollectionArticleCount,
 } from '@/services/collection-count';
+import type { AuthUser } from '@/types/auth';
+import { readablePostWhere } from '@/lib/permission';
 import { INDEXABLE_POST_WHERE } from '@/lib/post-visibility';
 
 /**
@@ -283,9 +285,10 @@ export async function getCollectionById(id: number): Promise<SerializedCollectio
   };
 }
 
-/** 获取后台文章管理所需的合集文章，包含隐藏但未删除的文章。 */
+/** 获取后台合集文章，只包含当前用户可读的未删除文章。 */
 export async function getCollectionArticlesForManagement(
   id: number,
+  user: AuthUser | null = null,
 ): Promise<ArticleInCollection[] | null> {
   const prisma = await getPrisma();
   const collection = await prisma.tbCollection.findFirst({
@@ -293,7 +296,7 @@ export async function getCollectionArticlesForManagement(
     select: {
       collectionPosts: {
         orderBy: [{ sort_order: 'desc' }, { post: { date: 'desc' } }, { id: 'desc' }],
-        where: { post: { is_delete: 0 } },
+        where: { post: readablePostWhere(user) },
         select: {
           sort_order: true,
           post: {

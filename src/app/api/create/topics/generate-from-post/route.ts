@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
     const result = await generateTopicsFromPost({
       postId: validation.data.postId,
       limit: validation.data.limit,
-      userId: check.user.id,
+      user: check.user,
     });
 
     return NextResponse.json(successResponse(result, 'AI 选题已生成'));

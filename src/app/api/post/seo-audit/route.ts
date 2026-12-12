@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { POST_VIEW, POST_VIEW_DELETED } from '@/constants/permissions';
+import { POST_VIEW } from '@/constants/permissions';
 import { errorResponse, successResponse } from '@/dto/response.dto';
-import { hasPermissionCode, requirePermission } from '@/lib/permission';
+import { requirePermission } from '@/lib/permission';
 import { getPostSeoAuditPage } from '@/services/post-seo-audit';
 import type { SeoQualityGrade } from '@/lib/seo-content';
 import type { ApiDescriptor } from '@/types/api-descriptor';
@@ -54,20 +54,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(errorResponse('seo_indexable 必须为 true 或 false'), { status: 400 });
     }
 
-    if (hideParam === 'all' && !hasPermissionCode(check.user, POST_VIEW_DELETED)) {
-      return NextResponse.json(errorResponse('无权限查看全部文章审计结果'), { status: 403 });
-    }
-
     const result = await getPostSeoAuditPage({
       pageNum,
       pageSize,
       grade: gradeParam as SeoQualityGrade | undefined,
       seoIndexable: parseBoolean(seoIndexableParam),
       hide: hideParam as '0' | '1' | 'all',
-    });
+    }, check.user);
 
     return NextResponse.json(successResponse(result), {
-      headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
+      headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' },
     });
   } catch (error) {
     console.error('获取文章 SEO 审计失败:', error);

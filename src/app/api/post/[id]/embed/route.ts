@@ -9,7 +9,7 @@ import { queueEmbedPost, getQueueStatus } from '@/services/embedding';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import { getPrisma } from '@/lib/prisma';
-import { hasDataPermission } from '@/lib/permission';
+import { hasDataPermission, readablePostWhere } from '@/lib/permission';
 import { POST_EDIT } from '@/constants/permissions';
 
 /**
@@ -39,7 +39,7 @@ export async function GET(
 
     // 查询文章信息
     const post = await prisma.tbPost.findUnique({
-      where: { id: postId },
+      where: { id: postId, AND: readablePostWhere(user) },
       select: {
         id: true,
         title: true,
@@ -68,7 +68,8 @@ export async function GET(
         ragUpdatedAt: post.rag_updated_at?.toISOString() || null,
         isInQueue,
         isProcessing,
-      })
+      }),
+      { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' } },
     );
   } catch (error) {
     console.error('查询文章向量化状态失败:', error);

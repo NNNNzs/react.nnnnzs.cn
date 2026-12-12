@@ -6,7 +6,7 @@ try {
     pageNum: 1,
     pageSize: 10_000,
     hide: 'all',
-  });
+  }, 'local-script');
 
   const summary = result.record.reduce<Record<string, number>>((counts, record) => {
     counts[record.grade] = (counts[record.grade] || 0) + 1;

@@ -181,29 +181,19 @@ export async function GET(request: NextRequest) {
 }
 ```
 
-### 条件性认证
+### 文章读取权限
 
-某些接口在特定条件下需要认证（如查看隐藏文章）：
+公开页面与历史路径只查询 `hide = '0'` 且 `is_delete = 0` 的文章。旧地址按登记路径匹配并以 308 跳转到已有的短链接。标题查询只接受可见范围内唯一的结果。
 
-```typescript
-import { getAuthUserFromRequest } from '@/lib/auth';
-import { hasPermissionCode } from '@/lib/permission';
-import { POST_VIEW_DELETED } from '@/constants/permissions';
+HTTP 详情、列表和 MCP 通过服务端解析的 `AuthUser` 限制查询范围。服务层的 `getPostById`、`getPostByTitle` 和 `getPostList` 省略用户时只读公开文章。`readablePostWhere` 在分页、计数和重名判断前执行以下过滤。
 
-export async function GET(request: NextRequest) {
-  const isDelete = searchParams.get('is_delete');
+| 内容 | 所需权限 | self 范围 | all 范围 |
+|---|---|---|---|
+| 公开未删除 | 无 | 全部 | 全部 |
+| 隐藏未删除 | `post:view` | 本人创建 | 全部 |
+| 回收站 | `post:view_deleted` | 本人创建 | 全部 |
 
-  // 仅当查询已删除文章时才检查权限
-  if (isDelete === '1') {
-    const user = await getAuthUserFromRequest(request.headers);
-    if (!user || !hasPermissionCode(user, POST_VIEW_DELETED)) {
-      return NextResponse.json(errorResponse('无权限'), { status: 403 });
-    }
-  }
-
-  // 业务逻辑...
-}
-```
+回收站只向显式请求该范围的管理入口开放。MCP 的 `get_article` 仅接受 ID 或标题之一，`list_articles` 的可见性过滤不能扩大用户的数据范围。返回非公开内容时设置 `Cache-Control: private, no-store` 与 `Vary: Cookie, Authorization`。
 
 ### 公开接口 + 资源归属校验
 

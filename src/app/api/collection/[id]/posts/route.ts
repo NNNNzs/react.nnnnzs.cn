@@ -65,7 +65,7 @@ export async function GET(
       return NextResponse.json(errorResponse('无效的合集 ID'), { status: 400 });
     }
 
-    const articles = await getCollectionArticlesForManagement(collectionId);
+    const articles = await getCollectionArticlesForManagement(collectionId, check.user);
     if (!articles) {
       return NextResponse.json(errorResponse('合集不存在'), { status: 404 });
     }

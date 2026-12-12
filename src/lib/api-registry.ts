@@ -14,7 +14,7 @@
 import type { AuthUser } from '@/types/auth';
 import type { Prisma } from '@/generated/prisma-client/client';
 import { CONFIG_EDIT, FILE_UPLOAD } from '@/constants/permissions';
-import { hasDataPermission } from '@/lib/permission';
+import { canViewPost, hasDataPermission } from '@/lib/permission';
 import type { ApiDescriptor } from '@/types/api-descriptor';
 import { hasDraftAssetSelections } from '@/lib/content-draft-assets';
 import { z } from 'zod';
@@ -493,7 +493,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'update_article',
     handler: async (args, user) => {
-      const { getPostById, updatePost } = await import('@/services/post');
+      const { getPostByIdIncludingDeleted, updatePost } = await import('@/services/post');
       const { addPostsToCollection, removePostsFromCollection, getCollectionBySlug, getCollectionsByPostId } = await import('@/services/collection');
       const { collectPostCacheImpact } = await import('@/lib/cache-impact');
       const { scheduleCacheImpact } = await import('@/services/cache-refresh');
@@ -502,7 +502,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
       const [before, beforeCollections] = await Promise.all([
         bestEffortCacheRead(
           `post:${postId}:mcp-before-update`,
-          () => getPostById(postId),
+          () => getPostByIdIncludingDeleted(postId),
           null,
         ),
         bestEffortCacheRead(
@@ -567,7 +567,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
           ],
         }));
       }
-      return after;
+      return after && !canViewPost(user, after) ? { id: after.id } : after;
     },
     getOwnerId: (resource) => (resource as { created_by?: number })?.created_by,
   },
@@ -576,14 +576,14 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     apiPath: '/api/post/[id]',
     mcpEnabled: true,
     mcpToolName: 'delete_article',
-    handler: async (args) => {
-      const { getPostById, deletePost } = await import('@/services/post');
+    handler: async (args, user) => {
+      const { getPostByIdIncludingDeleted, deletePost } = await import('@/services/post');
       const { getCollectionsByPostId } = await import('@/services/collection');
       const { collectPostCacheImpact } = await import('@/lib/cache-impact');
       const { scheduleCacheImpact } = await import('@/services/cache-refresh');
       const { bestEffortCacheRead } = await import('@/services/cache-impact-snapshot');
       const postId = args.id as number;
-      const post = await getPostById(postId);
+      const post = await getPostByIdIncludingDeleted(postId);
       const beforeCollections = await bestEffortCacheRead(
         `post:${postId}:mcp-before-delete-collections`,
         () => getCollectionsByPostId(postId),
@@ -598,21 +598,24 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
           beforeCollections,
         }));
       }
-      return { success, post };
+      return { success, post: post && canViewPost(user, post) ? post : null };
     },
-    getOwnerId: (resource) => (resource as { post?: { created_by?: number } })?.post?.created_by,
+    getOwnerId: (resource) => (resource as { created_by?: number })?.created_by,
   },
   {
     ...postGetRoute,
     apiPath: '/api/post/[id]',
     mcpEnabled: true,
     mcpToolName: 'get_article',
-    handler: async (args) => {
+    handler: async (args, user) => {
       const { getPostById, getPostByTitle } = await import('@/services/post');
       const { getCollectionsByPostId } = await import('@/services/collection');
-      let post = null;
-      if (args.id) post = await getPostById(args.id as number);
-      if (args.title) post = await getPostByTitle(args.title as string);
+      if ((args.id !== undefined) === (args.title !== undefined)) {
+        throw new Error('请提供文章 ID 或标题，二选一');
+      }
+      const post = args.id !== undefined
+        ? await getPostById(args.id as number, user)
+        : await getPostByTitle(args.title as string, user);
       if (post) {
         return { ...post, collections: await getCollectionsByPostId(post.id) };
       }
@@ -624,7 +627,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     apiPath: '/api/post/list',
     mcpEnabled: true,
     mcpToolName: 'list_articles',
-    handler: async (args) => {
+    handler: async (args, user) => {
       const { getPostList } = await import('@/services/post');
       const { getCollectionsByPostId } = await import('@/services/collection');
       const result = await getPostList({
@@ -633,7 +636,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
         query: args.keyword as string | undefined,
         hide: args.hide as string | undefined,
         seo_indexable: args.seo_indexable as boolean | undefined,
-      });
+      }, user);
       // 批量查询文章合集信息
       const postIds = result.record.map(p => p.id);
       const colMap: Record<number, unknown[]> = {};

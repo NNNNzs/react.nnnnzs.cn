@@ -5,7 +5,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getPostByIdIncludingDeleted, restorePost } from '@/services/post';
-import { requirePermission, hasDataPermission } from '@/lib/permission';
+import { canViewPost, requirePermission, hasDataPermission } from '@/lib/permission';
 import { POST_RESTORE } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import { getCollectionsByPostId } from '@/services/collection';
@@ -71,7 +71,7 @@ export async function POST(
       changedFields: ['is_delete'],
     }));
 
-    return NextResponse.json(successResponse(restored, '恢复成功'));
+    return NextResponse.json(successResponse(canViewPost(check.user, restored) ? restored : { id: postId }, '恢复成功'));
   } catch (error) {
     console.error('恢复文章失败:', error);
     return NextResponse.json(
