@@ -81,20 +81,7 @@ CACHE_ORIGIN_URL=http://127.0.0.1:3000
 > - 生产 Compose 将 `NEXT_ISR_CACHE_DIR` 设为容器路径 `/app/.isr-cache`，对应 `next-isr-cache` 卷。需要同一镜像重建后保留缓存时应保留该卷。
 > - `CDN_PURGE_DEDUPE_MS` 控制同一 URL 和同一版本的成功提交去重窗口，默认 10000 毫秒。
 
-### 文章预生成与部署预热
-
-| 环境变量 | 默认值 | 范围 | 用途 |
-| --- | ---: | --- | --- |
-| `BUILD_PREGENERATE_RECENT_POSTS` | 5 | 0–100 | 构建期最近发布文章数 |
-| `BUILD_PREGENERATE_HOT_POSTS` | 5 | 0–100 | 构建期访问量最高文章数 |
-| `WARMUP_RECENT_POSTS` | 30 | 0–500 | 部署预热最近发布文章数 |
-| `WARMUP_HOT_POSTS` | 30 | 0–500 | 部署预热热门文章数 |
-| `WARMUP_CONCURRENCY` | 3 | 1–16 | 同时请求源站的最大数量 |
-| `WARMUP_TIMEOUT_MS` | 10000 | 1–60000 | 单次源站请求的超时毫秒数 |
-
-发布工作流从 GitHub Actions 同名仓库变量读取 `BUILD_PREGENERATE_*`，通过 Docker 构建参数传入。直接执行 `pnpm build` 时使用本地环境变量。两组构建数量同时为 0 时，详情页全部使用运行时 ISR。
-
-`WARMUP_*` 由运行容器读取。数量为 0 时关闭对应候选来源，核心页、合集及关联文章独立预热。超出上限的安全整数按上限处理，空值和非法值使用默认值。部署预热复用 `CDN_PURGE_SECRET`，详见[缓存设计](../designs/infra/cache-invalidation.md)。
+文章预生成及部署预热的数量、并发和超时由[系统配置](../designs/infra/cache-invalidation.md#系统配置)管理。
 
 ### 腾讯云人脸识别（IAI）
 ```bash

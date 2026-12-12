@@ -66,9 +66,7 @@ RUN mkdir -p public && \
     echo "{\"version\":\"${VERSION}\",\"buildDate\":\"${BUILD_DATE}\",\"commitSha\":\"${COMMIT_SHA}\"}" > public/version.json && \
     cat public/version.json
 
-# 构建期文章上限由发布工作流传入，空值使用应用默认值。
-ARG BUILD_PREGENERATE_RECENT_POSTS
-ARG BUILD_PREGENERATE_HOT_POSTS
+# 预生成数量从系统配置读取
 RUN start=$(date +%s) && pnpm build && \
     echo "NEXT_BUILD_SECONDS=$(($(date +%s) - start))" && \
     echo "NEXT_STANDALONE_KIB=$(du -sk .next/standalone | cut -f1)" && \

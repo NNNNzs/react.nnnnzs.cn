@@ -2,7 +2,7 @@ import { cache } from "react";
 import { notFound, permanentRedirect } from "next/navigation";
 import { postPath } from "@/lib/post-path";
 import { getPostByPathSegments } from "@/services/post";
-import { getPreloadPosts } from "@/services/post-preload";
+import { getPreloadPosts, loadPreloadConfig } from "@/services/post-preload";
 import ArticleDetail, { getArticleMetadata } from "./ArticleDetail";
 
 type PageProps = { params: Promise<{ slug: string }> };
@@ -25,7 +25,8 @@ export default async function PostDetail({ params }: PageProps) {
 
 export async function generateStaticParams() {
   try {
-    const posts = await getPreloadPosts("build");
+    const { build } = await loadPreloadConfig();
+    const posts = await getPreloadPosts("build", build);
     return posts.map(({ slug }) => ({ slug }));
   } catch (error) {
     console.warn("[build] 文章候选查询失败，使用按需 ISR", error);

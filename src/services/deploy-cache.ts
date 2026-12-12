@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import {
-  buildDeployWarmupStages, DEPLOY_WARMUP_COLLECTION_POSTS, type DeployCacheCatalog,
+  buildDeployWarmupStages, type DeployCacheCatalog,
 } from '@/lib/cache-impact';
 import { getPrisma } from '@/lib/prisma';
 import { getLegacyPostPaths, getPostPublicPath, isPostPermalink, POST_PATH_PREFIX } from '@/lib/post-path';
@@ -8,10 +8,9 @@ import { isPublicPost, PUBLIC_POST_WHERE } from '@/lib/post-visibility';
 import { getAllCategories } from '@/services/category';
 import { getAllTags } from '@/services/tag';
 import { getCollectionShowcaseList } from '@/services/collection';
-import { getPreloadPosts } from '@/services/post-preload';
+import { getPreloadPosts, loadPreloadConfig } from '@/services/post-preload';
 import { runWarmupStages } from '@/services/warmup';
 
-const WARMUP_COLLECTION_LIMIT = 20;
 const WARMUP_DEADLINE_MS = 180_000;
 
 export async function getDeployCacheCatalog(): Promise<DeployCacheCatalog> {
@@ -37,14 +36,15 @@ export async function warmDeployCache() {
   const signal = AbortSignal.timeout(WARMUP_DEADLINE_MS);
   const startedAt = Date.now();
   const deadline = once(signal, 'abort').then(() => { throw signal.reason; });
+  const { warmup } = await Promise.race([loadPreloadConfig(), deadline]);
   const [posts, collections] = await Promise.race([
     Promise.all([
-      getPreloadPosts('warmup'),
-      getCollectionShowcaseList(DEPLOY_WARMUP_COLLECTION_POSTS, WARMUP_COLLECTION_LIMIT),
+      getPreloadPosts('warmup', warmup),
+      warmup.collectionLimit ? getCollectionShowcaseList(warmup.collectionPosts, warmup.collectionLimit) : [],
     ]),
     deadline,
   ]);
-  const stages = buildDeployWarmupStages(posts, collections);
+  const stages = buildDeployWarmupStages(posts, collections, warmup.collectionPosts);
   const prisma = await getPrisma();
   const redirects = await Promise.race([
     prisma.tbPost.findMany({
@@ -60,5 +60,5 @@ export async function warmDeployCache() {
     getLegacyPostPaths(post.legacy_paths).map((path) => [path, getPostPublicPath(post)] as const),
   ));
   stages.push([...destinations.keys()]);
-  return runWarmupStages({ stages, destinations, signal, startedAt });
+  return runWarmupStages({ stages, destinations, signal, startedAt, concurrency: warmup.concurrency, timeoutMs: warmup.timeoutMs });
 }

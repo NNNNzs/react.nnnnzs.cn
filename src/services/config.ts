@@ -3,6 +3,7 @@
  * 提供配置的增删改查功能
  */
 
+import { preloadSettings, validPreloadValue } from '@/lib/post-preload-config';
 import { getPrisma } from '@/lib/prisma';
 import type { QueryConfigCondition, PageQueryRes, CreateConfigDto, UpdateConfigDto } from '@/dto/config.dto';
 import { TbConfig } from '@/generated/prisma-client/client';
@@ -94,12 +95,22 @@ export async function configByKeys(keys: string[]): Promise<Record<string, TbCon
   }, {} as Record<string, TbConfig>);
 }
 
+export class PreloadValueError extends Error {}
+
+function checkPreloadValue(key: string | null, value: string | null) {
+  const setting = preloadSettings.find(item => item.key === key);
+  if (setting && !validPreloadValue(setting, value)) {
+    throw new PreloadValueError(`${setting.title}须为 ${setting.min}–${setting.max} 的整数`);
+  }
+}
+
 /**
  * 创建配置
  */
 export async function createConfig(dto: CreateConfigDto): Promise<TbConfig> {
   const prisma = await getPrisma();
 
+  checkPreloadValue(dto.key, dto.value);
   // 检查 key 是否已存在
   if (dto.key) {
     const existing = await prisma.tbConfig.findFirst({
@@ -136,6 +147,7 @@ export async function updateConfig(id: number, dto: UpdateConfigDto): Promise<Tb
     throw new Error('配置不存在');
   }
 
+  checkPreloadValue(dto.key ?? config.key, dto.value === undefined ? config.value : dto.value);
   // 如果更新 key，检查新 key 是否已存在
   if (dto.key && dto.key !== config.key) {
     const existing = await prisma.tbConfig.findFirst({

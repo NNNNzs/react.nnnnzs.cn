@@ -1,21 +1,20 @@
 import { requestCacheOrigin } from '@/services/cache-refresh';
-import { boundedInteger } from '@/services/post-preload';
 
 interface WarmupOptions {
   stages: string[][];
   destinations: Map<string, string>;
   signal: AbortSignal;
   startedAt: number;
+  concurrency: number;
+  timeoutMs: number;
   fetchOrigin?: typeof fetch;
 }
 
 /** 先完成核心页，再按阶段消费剩余预算。单个失败不阻塞后续 URL。 */
 export async function runWarmupStages({
-  stages, destinations, signal, startedAt, fetchOrigin = fetch,
+  stages, destinations, signal, startedAt, concurrency, timeoutMs, fetchOrigin = fetch,
 }: WarmupOptions) {
   const origin = `http://127.0.0.1:${process.env.PORT || '3000'}`;
-  const concurrency = boundedInteger(process.env.WARMUP_CONCURRENCY, 3, 1, 16);
-  const timeoutMs = boundedInteger(process.env.WARMUP_TIMEOUT_MS, 10_000, 1, 60_000);
   const planned = stages.reduce((count, paths) => count + paths.length, 0);
   const coreFailures = new Set(stages[0]);
   const failed: string[] = [];

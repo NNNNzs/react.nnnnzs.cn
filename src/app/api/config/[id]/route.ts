@@ -7,6 +7,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getConfigById, updateConfig, deleteConfig } from '@/services/config';
+import { PreloadValueError } from '@/services/config';
 import { requirePermission } from '@/lib/permission';
 import { CONFIG_VIEW, CONFIG_EDIT } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
@@ -69,6 +70,9 @@ export async function PUT(
 
     return NextResponse.json(successResponse(result, '更新成功'));
   } catch (error) {
+    if (error instanceof PreloadValueError) {
+      return NextResponse.json(errorResponse(error.message), { status: 400 });
+    }
     console.error('更新配置失败:', error);
     const errorMessage = error instanceof Error ? error.message : '更新配置失败';
     return NextResponse.json(errorResponse(errorMessage), { status: 500 });

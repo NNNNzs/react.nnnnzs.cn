@@ -24,6 +24,7 @@ import {
 } from "@ant-design/icons";
 import axios from "axios";
 import dayjs from "dayjs";
+import { preloadHint, preloadSettings, validPreloadValue } from "@/lib/post-preload-config";
 import { useAuth } from "@/contexts/AuthContext";
 import { CONFIG_VIEW, CONFIG_EDIT } from "@/constants/permissions";
 import { useBreakpoint } from "@/hooks/useBreakpoint";
@@ -120,6 +121,8 @@ function ConfigListTabContent() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState<Config | null>(null);
   const [form] = Form.useForm();
+  const configKey = Form.useWatch("key", form);
+  const preload = preloadSettings.find(item => item.key === configKey);
   const { isMobile } = useBreakpoint();
 
   const statusFilter = urlState.statusFilter;
@@ -531,8 +534,19 @@ function ConfigListTabContent() {
               disabled={!!editingConfig}
             />
           </Form.Item>
-          <Form.Item label="Value" name="value">
-            <TextArea placeholder="请输入Value" rows={4} showCount />
+          <Form.Item
+            label={preload ? "配置值" : "Value"}
+            name="value"
+            extra={preload && preloadHint(preload)}
+            rules={preload ? [{
+              validator: async (_, value) => {
+                if (!validPreloadValue(preload, value)) {
+                  throw new Error(`请输入 ${preload.min}–${preload.max} 的整数`);
+                }
+              },
+            }] : []}
+          >
+            {preload ? <Input inputMode="numeric" /> : <TextArea placeholder="请输入Value" rows={4} showCount />}
           </Form.Item>
           <Form.Item
             label="状态"

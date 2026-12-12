@@ -159,8 +159,6 @@ jobs:
             VERSION=${{ steps.version.outputs.VERSION }}
             BUILD_DATE=${{ steps.version.outputs.BUILD_DATE }}
             COMMIT_SHA=${{ steps.version.outputs.SHORT_SHA }}
-            BUILD_PREGENERATE_RECENT_POSTS=${{ vars.BUILD_PREGENERATE_RECENT_POSTS }}
-            BUILD_PREGENERATE_HOT_POSTS=${{ vars.BUILD_PREGENERATE_HOT_POSTS }}
             DATABASE_URL=${{ secrets.DATABASE_URL }}
             REDIS_HOST=${{ secrets.REDIS_HOST }}
             REDIS_PORT=${{ secrets.REDIS_PORT }}

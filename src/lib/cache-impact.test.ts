@@ -355,7 +355,7 @@ test('deployment warms entries and collections before the ordered and deduplicat
   const [entries, collections, articles] = buildDeployWarmupStages(items(1, 30), [
     { slug: '合集', articles: items(29, 22) },
     { slug: 'series-2', articles: items(100, 21) },
-  ]);
+  ], 20);
   assert.deepEqual(entries, ['/', '/archives', '/collections', '/categories', '/tags']);
   assert.deepEqual(collections, ['/collections/%E5%90%88%E9%9B%86', '/collections/series-2']);
   assert.deepEqual(articles, [...items(1, 48), ...items(100, 20)].map(({ path }) => path));

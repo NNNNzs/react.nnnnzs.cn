@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createConfig } from '@/services/config';
+import { PreloadValueError } from '@/services/config';
 import { requirePermission } from '@/lib/permission';
 import { CONFIG_EDIT } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
@@ -47,6 +48,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(successResponse(result, '创建成功'));
   } catch (error) {
+    if (error instanceof PreloadValueError) {
+      return NextResponse.json(errorResponse(error.message), { status: 400 });
+    }
     console.error('创建配置失败:', error);
     const errorMessage = error instanceof Error ? error.message : '创建配置失败';
     return NextResponse.json(errorResponse(errorMessage), { status: 500 });
