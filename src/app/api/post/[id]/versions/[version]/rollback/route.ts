@@ -11,7 +11,7 @@ import { getCollectionsByPostId } from '@/services/collection';
 import { collectPostCacheImpact } from '@/lib/cache-impact';
 import { scheduleCacheImpact } from '@/services/cache-refresh';
 import { bestEffortCacheRead } from '@/services/cache-impact-snapshot';
-import { requirePermission, hasDataPermission } from '@/lib/permission';
+import { canViewPost, requirePermission, hasDataPermission } from '@/lib/permission';
 import { POST_EDIT } from '@/constants/permissions';
 
 /**
@@ -70,7 +70,7 @@ export async function POST(
     }
 
     return NextResponse.json(
-      successResponse(newVersion, '回滚成功，已创建新版本')
+      successResponse(canViewPost(check.user, before) ? newVersion : null, '回滚成功，已创建新版本')
     );
   } catch (error) {
     console.error('回滚版本失败:', error);

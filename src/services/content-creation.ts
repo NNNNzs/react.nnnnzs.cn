@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ChatPromptTemplate } from '@/lib/ai';
 import { createAIChain } from '@/lib/ai';
 import { getPrisma } from '@/lib/prisma';
+import type { AuthUser } from '@/types/auth';
 import { getPostById } from '@/services/post';
 import { formatAiJob } from '@/services/ai-job';
 import type { ImageGenerationJobView } from '@/services/image-gen-job';
@@ -205,7 +206,7 @@ export class ContentAssetInUseError extends Error {
 export interface GenerateTopicsFromPostInput {
   postId: number;
   limit?: number;
-  userId?: number | null;
+  user: AuthUser;
 }
 
 function normalizePage(params: PageParams) {
@@ -1327,7 +1328,7 @@ async function invokeTopicAI(input: {
 
 export async function generateTopicsFromPost(input: GenerateTopicsFromPostInput) {
   const limit = Math.min(8, Math.max(1, input.limit || 5));
-  const post = await getPostById(input.postId);
+  const post = await getPostById(input.postId, input.user);
 
   if (!post) {
     throw new Error('博客文章不存在或已删除');
@@ -1371,7 +1372,7 @@ export async function generateTopicsFromPost(input: GenerateTopicsFromPostInput)
       key_points: topic.keyPoints,
       source_post_id: post.id,
       source_note: `来自博客《${post.title || post.id}》`,
-      created_by: input.userId ?? null,
+      created_by: input.user.id,
     });
 
     created.push(createdTopic);

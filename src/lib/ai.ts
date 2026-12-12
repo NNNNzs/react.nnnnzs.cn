@@ -25,6 +25,9 @@ export interface AIModelConfig {
   temperature?: number;
   /** 最大 token 数 */
   maxTokens?: number;
+  /** 对场景配置再施加上限，不提高已有的低额度。 */
+  tokenCeiling?: number;
+  maxRetries?: number;
   /** 是否启用流式响应 */
   streaming?: boolean;
   /** 透传给 OpenAI 兼容接口的额外模型参数 */
@@ -47,21 +50,25 @@ export async function createOpenAIModel(
   const dbConfig = await getAIConfig(scenario);
 
   // 合并配置：数据库配置作为基础，传入的 config 可以覆盖
-  const mergedConfig: AIModelConfig = {
+  const mergedConfig = {
     model: config.model || dbConfig.model,
     temperature: config.temperature ?? dbConfig.temperature ?? 0.7,
     maxTokens: config.maxTokens ?? dbConfig.max_tokens ?? 2000,
   };
 
+  const { maxTokens } = mergedConfig;
   return new ChatOpenAI({
     apiKey: dbConfig.api_key,
     configuration: {
       baseURL: dbConfig.base_url,
     },
     streaming: config.streaming ?? true,
-    model: mergedConfig.model!,
+    model: mergedConfig.model,
     temperature: mergedConfig.temperature,
-    maxTokens: mergedConfig.maxTokens,
+    maxTokens: config.tokenCeiling
+      ? Math.min(maxTokens > 0 ? maxTokens : config.tokenCeiling, config.tokenCeiling)
+      : maxTokens,
+    ...(config.maxRetries !== undefined ? { maxRetries: config.maxRetries } : {}),
     modelKwargs: config.modelKwargs,
   });
 }
@@ -74,80 +81,44 @@ export const createStringOutputParser = (): StringOutputParser => {
   return new StringOutputParser();
 };
 
-/**
- * 将 LangChain 流式响应转换为 ReadableStream
- * 使用 start 方法持续读取并推送数据到客户端
- * @param streamIterable LangChain 流式响应（AsyncIterable<string>）
- * @returns ReadableStream
- */
-export const convertLangChainStreamToReadableStream = (
-  streamIterable: AsyncIterable<string>,
-): ReadableStream<Uint8Array> => {
-  const encoder = new TextEncoder();
-  const iterator = streamIterable[Symbol.asyncIterator]();
-
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        let chunkCount = 0;
-        console.log('🔄 LangChain 流式响应开始读取...');
-        
-        while (true) {
-          const { done, value } = await iterator.next();
-          
-          if (done) {
-            console.log(`✅ LangChain 流式响应完成，共处理 ${chunkCount} 个数据块`);
-            controller.close();
-            break;
-          }
-          
-          if (value !== undefined && value !== null) {
-            chunkCount++;
-            // 兼容非字符串的输出（例如某些模型返回对象/消息块）
-            const text = typeof value === 'string' ? value : JSON.stringify(value);
-            const encoded = encoder.encode(text);
-            controller.enqueue(encoded);
-            
-            // 前几个块输出日志
-            if (chunkCount <= 3 || chunkCount % 20 === 0) {
-              console.log(
-                `📤 LangChain 第 ${chunkCount} 个数据块，长度: ${text.length}，内容预览: ${text.substring(0, 50)}...`,
-              );
-            }
-          } else {
-            console.warn(`⚠️ LangChain 第 ${chunkCount + 1} 次读取到空值`);
-          }
-        }
-      } catch (error) {
-        console.error('❌ LangChain 流式响应错误:', error);
-        if (error instanceof Error) {
-          console.error('错误堆栈:', error.stack);
-        }
-        const errorMessage = error instanceof Error ? error.message : 'AI处理失败';
-        controller.error(new Error(errorMessage));
-      }
-    },
-    cancel() {
-      console.log('⚠️ LangChain 流式响应被取消');
-      // 当客户端取消时清理资源
-      iterator.return?.();
-    },
-  });
-};
-
-/**
- * 使用 LCEL 链执行流式响应
- * @param chain LangChain Runnable 链
- * @param input 输入参数
- * @returns ReadableStream
- */
-export const streamFromChain = async <T extends Record<string, unknown>>(
+/** 通用 LCEL 文本流，不输出请求或响应内容到日志。 */
+export async function streamFromChain<T extends Record<string, unknown>>(
   chain: Runnable<T, string>,
   input: T,
-): Promise<ReadableStream> => {
+): Promise<ReadableStream<Uint8Array>> {
   const stream = await chain.stream(input);
-  return convertLangChainStreamToReadableStream(stream);
-};
+  return stream.pipeThrough(new TextEncoderStream());
+}
+
+export interface EditorStreamOptions {
+  signal: AbortSignal;
+  onUsage: (input: number, output: number) => void;
+}
+
+/** 编辑器只向客户端发送文本，保留供应商用量供审计，不记录正文。 */
+export async function streamEditorText(
+  scenario: 'ai_text' | 'description',
+  system: string,
+  text: string,
+  { signal, onUsage }: EditorStreamOptions,
+): Promise<ReadableStream<Uint8Array>> {
+  signal.throwIfAborted();
+  const model = await createOpenAIModel({
+    scenario,
+    tokenCeiling: scenario === 'description' ? 512 : 2048,
+    maxRetries: 0,
+  });
+  signal.throwIfAborted();
+  const chunks = await model.stream([['system', system], ['human', text]], { signal });
+  const encoder = new TextEncoder();
+  return chunks.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      const usage = chunk.usage_metadata;
+      if (usage) onUsage(usage.input_tokens, usage.output_tokens);
+      if (chunk.text) controller.enqueue(encoder.encode(chunk.text));
+    },
+  }), { signal });
+}
 
 /**
  * 从消息块中提取文本内容

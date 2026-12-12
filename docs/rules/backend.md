@@ -846,86 +846,20 @@ const messages = [{ role: 'user' as const, content: '用户输入' }];
 
 ### API 路由实现
 
-#### Anthropic 流式 API 路由
-```typescript
-// src/app/api/ai/process/route.ts（使用 Anthropic）
-import { NextRequest, NextResponse } from 'next/server';
-import { processAITextStream } from '@/services/ai';
+#### 编辑器 AI 流式接口
 
-/**
- * 创建流式响应
- */
-const createStreamResponse = (stream: ReadableStream): Response => {
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-    },
-  });
-};
+`POST /api/ai/process` 和 `POST /api/ai/generate/description` 统一经过 `handleEditorRequest`。请求须具备 `content:edit`，未登录返回 401，权限不足或浏览器来源不符返回 403。生产环境使用站点配置校验 Origin，不开放跨域。入口代理须覆盖真实 IP 请求头，无法识别的地址共用一个 IP 额度。
 
-export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const { text, action, context } = body;
+| 限制 | 文本处理 | 生成描述 |
+|---|---|---|
+| 正文 | 5 至 5000 字符，上下文最多 5000 字符 | 1 至 24000 字符 |
+| 输出上限 | 2048 Token | 512 Token |
 
-    // 验证参数...
-    
-    // 流式处理（内部使用 Anthropic 官方 SDK）
-    const streamResponse = await processAITextStream({ text, action, context });
-    return createStreamResponse(streamResponse);
-  } catch (error) {
-    return NextResponse.json(
-      { status: false, message: error instanceof Error ? error.message : '处理失败' },
-      { status: 500 }
-    );
-  }
-}
-```
+请求体最多 96 KiB。按用户输入的 UTF-8 字节数除以 3 向上取整估算，最多 16000 Token。模型场景配置中的更低输出上限优先。
 
-#### OpenAI 流式 API 路由
-```typescript
-// OpenAI LangChain 流式 API 路由示例（注意：实际聊天 API 使用 ReAct Agent，见 chat/rag-chat.md）
-import { NextRequest, NextResponse } from 'next/server';
-import { createAIChain, streamFromChain, ChatPromptTemplate } from '@/lib/ai';
+两接口共用 Redis 额度。每用户 60 秒内最多 10 次、每 IP 60 秒内最多 30 次、每用户 24 小时内最多 100 次，各窗口从首次获准请求起算。同时生成最多每用户 2 个、全站 8 个。超限返回 429。Redis 额度检查失败或同场景在 60 秒窗口内累计 5 次上游失败时返回 503，故障计数到期后恢复。
 
-export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const { message, history } = body;
-
-    // 创建提示词模板
-    const prompt = ChatPromptTemplate.fromMessages([
-      ['system', '系统指令'],
-      ['human', '{message}'],
-    ]);
-
-    // 创建 AI 链（使用 LCEL）
-    const chain = createAIChain<{ message: string }>(prompt, {
-      model: 'gpt-4o-mini',
-      temperature: 0.7,
-      maxTokens: 2000,
-    });
-
-    // 执行流式响应
-    const stream = await streamFromChain(chain, { message });
-
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/event-stream; charset=utf-8',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-      },
-    });
-  } catch (error) {
-    return NextResponse.json(
-      { status: false, message: error instanceof Error ? error.message : '处理失败' },
-      { status: 500 }
-    );
-  }
-}
-```
+模型调用限时 60 秒，覆盖建流和流式输出。建流超时返回 504，已开始的响应中断输出。取消请求会终止生成并释放并发名额。`ai.editor` 日志记录用户、场景、结果、耗时和 Token 用量，供应商未提供用量时标记估算值。日志不包含正文或凭据。
 
 ### 客户端调用
 

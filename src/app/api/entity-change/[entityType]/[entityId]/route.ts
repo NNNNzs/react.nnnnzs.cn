@@ -22,7 +22,7 @@ import { EntityType } from '@/types/entity-change';
 import { getPostByIdIncludingDeleted } from '@/services/post';
 import { getPrisma } from '@/lib/prisma';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { canViewPost } from '@/lib/permission';
+import { canViewPost, readablePostWhere } from '@/lib/permission';
 
 interface ArticleSnapshot {
   id: number;
@@ -65,10 +65,11 @@ function toArticleSnapshots(
       ? value as { title?: unknown; path?: unknown }
       : {};
     const current = currentArticles.get(id);
+    if (!current) return [];
     const title = typeof stored.title === 'string'
       ? stored.title
-      : current?.title || (current ? '未命名文章' : `文章已删除（原 ID：${id}）`);
-    const path = typeof stored.path === 'string' ? stored.path : current?.path || '';
+      : current.title || '未命名文章';
+    const path = typeof stored.path === 'string' ? stored.path : current.path;
 
     return [{ id, title, path }];
   });
@@ -142,10 +143,12 @@ export async function GET(
         }
       }
 
-      if (referencedIds.size > 0) {
+      if (postLogs.length > 0) {
+        const user = await getAuthUserFromRequest(request.headers);
+        privateHeaders = { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' };
         const prisma = await getPrisma();
         const articles = await prisma.tbPost.findMany({
-          where: { id: { in: [...referencedIds] } },
+          where: { id: { in: [...referencedIds] }, ...readablePostWhere(user, true) },
           select: { id: true, title: true, path: true, slug: true },
         });
         const currentArticles = new Map(articles.map((article) => [

@@ -1,6 +1,7 @@
 import { getPrisma } from '@/lib/prisma';
 import { getSeoQualityAssessment, type SeoQualityAssessment, type SeoQualityGrade } from '@/lib/seo-content';
-import { PUBLIC_POST_WHERE } from '@/lib/post-visibility';
+import { readablePostWhere } from '@/lib/permission';
+import type { AuthUser } from '@/types/auth';
 import { serializePost } from '@/services/post';
 import type { SerializedPost } from '@/dto/post.dto';
 
@@ -52,17 +53,14 @@ function toAuditRecord(post: SerializedPost): PostSeoAuditRecord {
 }
 
 /** Read-only SEO audit. It intentionally computes grades instead of persisting them. */
-export async function getPostSeoAuditPage(query: PostSeoAuditQuery): Promise<PostSeoAuditPage> {
+export async function getPostSeoAuditPage(query: PostSeoAuditQuery, viewer: AuthUser | 'local-script'): Promise<PostSeoAuditPage> {
   const prisma = await getPrisma();
-  const where = query.hide === 'all'
-    ? {
-        is_delete: 0,
-        ...(query.seoIndexable === undefined ? {} : { seo_indexable: query.seoIndexable }),
-      }
-    : {
-        ...(query.hide === '1' ? { ...PUBLIC_POST_WHERE, hide: '1' } : PUBLIC_POST_WHERE),
-        ...(query.seoIndexable === undefined ? {} : { seo_indexable: query.seoIndexable }),
-      };
+  const where = {
+    is_delete: 0,
+    ...(viewer === 'local-script' ? {} : { AND: readablePostWhere(viewer) }),
+    ...(query.hide === 'all' ? {} : { hide: query.hide ?? '0' }),
+    seo_indexable: query.seoIndexable,
+  };
 
   const posts = await prisma.tbPost.findMany({
     where,

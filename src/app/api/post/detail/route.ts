@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(errorResponse('缺少参数 path 或 id'), { status: 400 });
     }
 
+    const user = await getAuthUserFromRequest(request.headers);
     let post = null;
 
     if (path) {
@@ -29,14 +30,13 @@ export async function GET(request: NextRequest) {
       if (!Number.isInteger(Number(idParam)) || Number(idParam) <= 0) {
         return NextResponse.json(errorResponse('无效的文章 ID'), { status: 400 });
       }
-      post = await getPostById(Number(idParam));
+      post = await getPostById(Number(idParam), user);
     }
 
     if (!post) {
       return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
     }
 
-    const user = await getAuthUserFromRequest(request.headers);
     if (!canViewPost(user, post)) {
       return NextResponse.json(errorResponse('无权限查看此隐藏文章'), { status: 403 });
     }

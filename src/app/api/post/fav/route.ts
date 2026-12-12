@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { PUBLIC_POST_WHERE } from '@/lib/post-visibility';
 import { getPrisma } from '@/lib/prisma';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import { canLike, recordLike } from '@/services/like-record';
@@ -24,7 +25,8 @@ export async function PUT(request: NextRequest) {
 
     // 找到文章
     const post = await prisma.tbPost.findUnique({
-      where: { id: postId },
+      where: { id: postId, ...PUBLIC_POST_WHERE },
+      select: { id: true, likes: true, visitors: true },
     });
 
     if (!post) {
@@ -47,12 +49,10 @@ export async function PUT(request: NextRequest) {
     }
 
     // 更新统计
-    const currentValue = (post[type] || 0) as number;
     const updatedPost = await prisma.tbPost.update({
-      where: { id: postId },
-      data: {
-        [type]: currentValue + 1,
-      },
+      where: { id: postId, ...PUBLIC_POST_WHERE },
+      data: { [type]: post[type] === null ? 1 : { increment: 1 } },
+      select: { id: true, likes: true, visitors: true },
     });
 
     return NextResponse.json(successResponse(updatedPost));

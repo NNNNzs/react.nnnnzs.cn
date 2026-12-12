@@ -333,11 +333,10 @@ export default function EditPostPage() {
       return;
     }
 
+    const originalDescription = form.getFieldValue("description");
+    let accumulatedText = "";
     try {
       setLoading((prev) => ({ ...prev, generateDescription: true }));
-      form.setFieldsValue({ description: "" });
-
-      let accumulatedText = "";
 
       await fetchAndProcessStream(
         "/api/ai/generate/description",
@@ -353,15 +352,14 @@ export default function EditPostPage() {
           onComplete: () => {
             message.success("描述生成成功");
           },
-          onError: (error) => {
-            console.error("生成描述失败:", error);
-            message.error("生成描述失败");
-          },
         },
       );
     } catch (error) {
-      console.error("生成描述失败:", error);
-      message.error("生成描述失败");
+      // 请求被拒绝或中途失败时保留原描述，不覆盖生成期间的手动输入。
+      if (accumulatedText && form.getFieldValue("description") === accumulatedText) {
+        form.setFieldsValue({ description: originalDescription });
+      }
+      message.error(error instanceof Error ? error.message : "生成描述失败");
     } finally {
       setLoading((prev) => ({ ...prev, generateDescription: false }));
     }

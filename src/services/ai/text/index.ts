@@ -4,7 +4,7 @@
  * 默认使用流式响应
  */
 
-import { ChatPromptTemplate, createAIChain, streamFromChain } from '@/lib/ai';
+import { streamEditorText, type EditorStreamOptions } from '@/lib/ai';
 import { AI_PROMPTS, type AIProcessParams, type AIActionType } from '@/lib/ai-text';
 
 /**
@@ -22,8 +22,9 @@ const getInstructionForAction = (action: AIActionType): string => {
  * @returns ReadableStream 流式响应
  */
 export const processAITextStream = async (
-  params: AIProcessParams
-): Promise<ReadableStream> => {
+  params: AIProcessParams,
+  options: EditorStreamOptions,
+): Promise<ReadableStream<Uint8Array>> => {
   const { text, action, context } = params;
 
   // 输入验证
@@ -51,17 +52,5 @@ ${instruction}`;
     userContent = text;
   }
 
-  // 创建提示词模板
-  const prompt = ChatPromptTemplate.fromMessages([
-    ['system', systemInstruction],
-    ['human', '{userContent}'],
-  ]);
-
-  // 创建带文本提取器的链（从数据库读取 ai_text.* 配置）
-  const chain = await createAIChain<{ userContent: string }>(prompt, {
-    scenario: 'ai_text',
-  });
-
-  // 流式执行，输出纯文本字符串
-  return streamFromChain(chain, { userContent });
+  return streamEditorText('ai_text', systemInstruction, userContent, options);
 };

@@ -3,7 +3,7 @@
  * 使用 OpenAI + LangChain，从数据库读取配置
  */
 
-import { ChatPromptTemplate, createAIChain, streamFromChain } from '@/lib/ai';
+import { streamEditorText, type EditorStreamOptions } from '@/lib/ai';
 import { loadActivePrompt } from '@/services/ai-template';
 
 const ARTICLE_DESCRIPTION_PROMPT_SLUG = 'blog-post-description';
@@ -30,21 +30,10 @@ async function loadArticleDescriptionPrompt() {
  * @returns ReadableStream 流式响应
  */
 export const generDescriptionStream = async (
-  content: string
-): Promise<ReadableStream> => {
+  content: string,
+  options: EditorStreamOptions,
+): Promise<ReadableStream<Uint8Array>> => {
   const systemInstruction = await loadArticleDescriptionPrompt();
 
-  // 用户录入的 ACTIVE Prompt 作为 system message，文章正文作为唯一运行上下文。
-  const prompt = ChatPromptTemplate.fromMessages([
-    ['system', systemInstruction],
-    ['human', '{content}'],
-  ]);
-  
-  // 创建带文本提取器的链（从数据库读取 description.* 配置）
-  const chain = await createAIChain<{ content: string }>(prompt, {
-    scenario: 'description',
-  });
-
-  // 流式执行，输出纯文本字符串
-  return streamFromChain(chain, { content });
+  return streamEditorText('description', systemInstruction, content, options);
 };

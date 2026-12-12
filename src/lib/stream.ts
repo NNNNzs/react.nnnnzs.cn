@@ -94,7 +94,8 @@ export const processStreamResponse = async (
   const { onChunk, onComplete, onError } = options;
 
   if (!response.ok) {
-    const error = new Error(`HTTP error! status: ${response.status}`);
+    const body = await response.json().catch(() => null);
+    const error = new Error(typeof body?.message === 'string' ? body.message : `请求失败（${response.status}）`);
     onError?.(error);
     throw error;
   }

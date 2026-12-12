@@ -111,22 +111,15 @@ export async function GET(
   try {
     const { id } = await context.params;
 
-    // 判断是ID还是标题
-    let post;
-    if (isNaN(Number(id))) {
-      // 是标题
-      const decodedTitle = decodeURIComponent(id);
-      post = await getPostByTitle(decodedTitle);
-    } else {
-      // 是ID
-      post = await getPostByIdIncludingDeleted(Number(id));
-    }
+    const user = await getAuthUserFromRequest(request.headers);
+    const post = isNaN(Number(id))
+      ? await getPostByTitle(id, user)
+      : await getPostById(Number(id), user, { includeDeleted: true });
 
     if (!post) {
       return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
     }
 
-    const user = await getAuthUserFromRequest(request.headers);
     if (!canViewPost(user, post)) {
       return NextResponse.json(
         errorResponse(post.is_delete !== 0 ? '无权限查看已删除文章' : '无权限查看此隐藏文章'),
@@ -228,7 +221,7 @@ export async function PUT(
     // 注意：向量化现在在 updatePost 函数中通过增量向量化处理（创建版本和chunk记录）
     // 这里不再需要单独调用 embedPost
 
-    return NextResponse.json(successResponse(updatedPost));
+    return NextResponse.json(successResponse(canViewPost(user, updatedPost) ? updatedPost : { id: postId }));
   } catch (error) {
     console.error('更新文章失败:', error);
     return NextResponse.json(errorResponse('更新文章失败'), { status: 500 });
@@ -323,7 +316,7 @@ export async function PATCH(
     // 注意：向量化现在在 updatePost 函数中通过增量向量化处理（创建版本和chunk记录）
     // 这里不再需要单独调用 embedPost
 
-    return NextResponse.json(successResponse(updatedPost));
+    return NextResponse.json(successResponse(canViewPost(user, updatedPost) ? updatedPost : { id: postId }));
   } catch (error) {
     console.error('部分更新文章失败:', error);
     return NextResponse.json(errorResponse('部分更新文章失败'), { status: 500 });
@@ -349,8 +342,8 @@ export async function DELETE(
     const postId = Number(id);
 
     // 先获取文章信息用于清除缓存和数据权限检查
-    const post = await getPostById(postId);
-    if (!post) {
+    const post = await getPostByIdIncludingDeleted(postId);
+    if (!post || post.is_delete !== 0) {
       return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
     }
 

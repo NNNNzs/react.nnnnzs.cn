@@ -13,6 +13,8 @@ import {
   CONFIG_EDIT,
   USER_MANAGE,
 } from '@/constants/permissions';
+import type { Prisma } from '@/generated/prisma-client/client';
+import { PUBLIC_POST_WHERE } from '@/lib/post-visibility';
 import type { AuthUser } from '@/types/auth';
 import type { SerializedPost } from '@/dto/post.dto';
 import type { NextRequest } from 'next/server';
@@ -21,7 +23,6 @@ import type { NextRequest } from 'next/server';
 
 /** 文章操作 → 权限码映射 */
 const POST_OPERATION_PERMISSIONS: Record<string, string> = {
-  read: POST_VIEW,
   edit: POST_EDIT,
   delete: POST_DELETE,
 };
@@ -38,6 +39,7 @@ export function canAccessPost(
   post: SerializedPost,
   operation: 'read' | 'edit' | 'delete'
 ): boolean {
+  if (operation === 'read') return canViewPost(user, post);
   const permissionCode = POST_OPERATION_PERMISSIONS[operation];
 
   // 拥有对应操作的全部数据权限（如管理员 scope=all）
@@ -45,10 +47,7 @@ export function canAccessPost(
     return true;
   }
 
-  // 未登录用户只能阅读公开文章
-  if (!user) {
-    return operation === 'read';
-  }
+  if (!user) return false;
 
   // 拥有对应操作的自有数据权限，且是文章作者
   if (hasDataPermission(user, permissionCode, post.created_by)) {
@@ -66,14 +65,27 @@ export function canAccessPost(
  */
 export function canViewPost(user: AuthUser | null, post: SerializedPost): boolean {
   if (post.is_delete !== 0) {
-    return !!user && hasDataPermission(user, POST_VIEW_DELETED, post.created_by);
+    return !!user && hasPermissionCode(user, POST_VIEW_DELETED) && hasDataPermission(user, POST_VIEW_DELETED, post.created_by);
   }
 
   if (post.hide === '1') {
-    return !!user && hasDataPermission(user, POST_VIEW, post.created_by);
+    return !!user && hasPermissionCode(user, POST_VIEW) && hasDataPermission(user, POST_VIEW, post.created_by);
   }
 
-  return true;
+  return post.hide === '0';
+}
+
+/** 在分页、计数和重名判断前限定可读范围。回收站只对显式请求开放。 */
+export function readablePostWhere(user: AuthUser | null, includeDeleted = false): Prisma.TbPostWhereInput {
+  const filters: Prisma.TbPostWhereInput[] = [PUBLIC_POST_WHERE];
+  function addScope(code: string, where: Prisma.TbPostWhereInput) {
+    if (!user || !hasPermissionCode(user, code)) return;
+    if (user.dataScopes[code] === 'all') filters.push(where);
+    if (user.dataScopes[code] === 'self') filters.push({ ...where, created_by: user.id });
+  }
+  addScope(POST_VIEW, { hide: '1', is_delete: 0 });
+  if (includeDeleted) addScope(POST_VIEW_DELETED, { is_delete: 1 });
+  return filters.length === 1 ? PUBLIC_POST_WHERE : { OR: filters };
 }
 
 /**
@@ -82,7 +94,7 @@ export function canViewPost(user: AuthUser | null, post: SerializedPost): boolea
  * @returns 是否有权限
  */
 export function canViewHiddenPosts(user: AuthUser | null): boolean {
-  return !!user && hasPermissionCode(user, POST_VIEW_DELETED);
+  return !!user && hasPermissionCode(user, POST_VIEW) && hasDataPermission(user, POST_VIEW, user.id);
 }
 
 /**

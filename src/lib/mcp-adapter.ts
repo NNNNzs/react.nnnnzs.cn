@@ -117,8 +117,10 @@ async function fetchResourceForPermissionCheck(
   switch (entry.code) {
     case 'post_update':
     case 'post_delete': {
-      const { getPostById } = await import('@/services/post');
-      return getPostById(args.id as number);
+      const { getPostByIdIncludingDeleted } = await import('@/services/post');
+      const post = await getPostByIdIncludingDeleted(args.id as number);
+      if (!post || post.is_delete !== 0) throw new Error('文章不存在');
+      return post;
     }
     case 'create_topics_get':
     case 'create_topics_update':

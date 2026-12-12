@@ -1,3 +1,5 @@
+import type { AuthUser } from '@/types/auth';
+import { readablePostWhere } from '@/lib/permission';
 import { getPrisma } from '@/lib/prisma';
 import type {
   QueryCondition,
@@ -81,7 +83,7 @@ function genCover(date: Date | string): string {
 /**
  * 获取文章列表
  */
-export async function getPostList(params: QueryCondition): Promise<PageQueryRes<SerializedPost>> {
+export async function getPostList(params: QueryCondition, user: AuthUser | null = null): Promise<PageQueryRes<SerializedPost>> {
   const {
     pageNum = 1,
     pageSize = 10,
@@ -95,7 +97,9 @@ export async function getPostList(params: QueryCondition): Promise<PageQueryRes<
   const prisma = await getPrisma();
 
   // 构建查询条件
-  const whereConditions: Record<string, unknown> = {};
+  const whereConditions: Prisma.TbPostWhereInput = {
+    AND: [readablePostWhere(user, is_delete === 1)],
+  };
 
   // is_delete 参数：明确指定时使用指定值，否则默认为 0（未删除）
   if (is_delete !== undefined) {
@@ -207,33 +211,29 @@ export async function getPostByPath(path: string): Promise<SerializedPost | null
   return encodedPost ?? rawPost;
 }
 
-/**
- * 根据标题获取文章
- */
-export async function getPostByTitle(title: string): Promise<SerializedPost | null> {
+/** 只在当前读者可见的未删除文章中匹配，重名时要求改用 ID。 */
+export async function getPostByTitle(title: string, user: AuthUser | null = null): Promise<SerializedPost | null> {
+  if (typeof title !== 'string' || !title.trim()) return null;
   const prisma = await getPrisma();
-  const post = await prisma.tbPost.findFirst({
-    where: { 
-      title: title, 
-      is_delete: 0 
-    },
+  const matches = await prisma.tbPost.findMany({
+    where: { title, ...readablePostWhere(user) },
+    take: 2,
   });
-  
-  return post ? serializePost(post) : null;
+  return matches.length === 1 ? serializePost(matches[0]) : null;
 }
 
-/**
- * 根据ID获取文章
- */
-export async function getPostById(id: number): Promise<SerializedPost | null> {
-  const post = await getPostByIdIncludingDeleted(id);
-
-  // 默认读取路径不暴露软删除文章。
-  if (post && post.is_delete !== 0) {
-    return null;
-  }
-
-  return post;
+/** 默认只读公开文章，管理入口必须传入服务端身份。 */
+export async function getPostById(
+  id: number,
+  user: AuthUser | null = null,
+  options: { includeDeleted?: boolean } = {},
+): Promise<SerializedPost | null> {
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const prisma = await getPrisma();
+  const post = await prisma.tbPost.findUnique({
+    where: { id, AND: readablePostWhere(user, options.includeDeleted) },
+  });
+  return post ? serializePost(post) : null;
 }
 
 /** 批量获取可索引文章，供搜索和 RAG 做数据库最终过滤。 */
