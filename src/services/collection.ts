@@ -20,7 +20,7 @@ import { TbCollection, TbPost } from '@/generated/prisma-client/client';
 import { Prisma } from '@/generated/prisma-client/client';
 import { serializePost } from './post';
 import { detectChanges } from '@/services/entity-change-detector';
-import { createChangeLogsAsync } from '@/services/entity-change-log';
+import { createChangeLogs, createChangeLogsAsync } from '@/services/entity-change-log';
 import { EntityType, ValueType } from '@/types/entity-change';
 import { parseCollectionVisualConfig } from '@/lib/collection-visual';
 import {
@@ -450,12 +450,10 @@ export async function deleteCollection(id: number): Promise<boolean> {
 export async function addPostsToCollection(
   collectionId: number,
   postIds: number[],
-  userId?: number
+  userId?: number,
+  transaction?: Prisma.TransactionClient,
 ) {
-  const prisma = await getPrisma();
-
-  // 开始事务
-  const result = await prisma.$transaction(async (tx) => {
+  const mutate = async (tx: Prisma.TransactionClient) => {
     // 先查询现有文章，避免重复
     const existing = await tx.tbCollectionPost.findMany({
       where: {
@@ -492,10 +490,12 @@ export async function addPostsToCollection(
     await refreshCollectionArticleCount(collectionId, tx);
 
     return { created: createData.length, addedPostIds: newPostIds };
-  });
+  };
+  const result = transaction ? await mutate(transaction) : await (await getPrisma()).$transaction(mutate);
 
-  // 记录变更日志（在事务外异步执行）
+  // 独立调用沿用异步日志，文章联合更新时日志随事务提交。
   if (userId && result.addedPostIds.length > 0) {
+    const prisma = transaction ?? await getPrisma();
     // 获取合集当前所有文章
     const currentPosts = await prisma.tbCollectionPost.findMany({
       where: { collection_id: collectionId },
@@ -521,12 +521,14 @@ export async function addPostsToCollection(
       valueType: ValueType.ARRAY,
     }];
 
-    createChangeLogsAsync({
+    const log = {
       entityId: collectionId,
       entityType: EntityType.COLLECTION,
       changes,
       userId,
-    });
+    };
+    if (transaction) await createChangeLogs(log, transaction);
+    else void createChangeLogsAsync(log);
   }
 
   return result;
@@ -538,11 +540,10 @@ export async function addPostsToCollection(
 export async function removePostsFromCollection(
   collectionId: number,
   postIds: number[],
-  userId?: number
+  userId?: number,
+  transaction?: Prisma.TransactionClient,
 ) {
-  const prisma = await getPrisma();
-
-  const removedPostIds = await prisma.$transaction(async (tx) => {
+  const mutate = async (tx: Prisma.TransactionClient) => {
     const existingRelations = await tx.tbCollectionPost.findMany({
       where: {
         collection_id: collectionId,
@@ -562,10 +563,12 @@ export async function removePostsFromCollection(
     await refreshCollectionArticleCount(collectionId, tx);
 
     return existingRelations.map(({ post_id }) => post_id);
-  });
+  };
+  const removedPostIds = transaction ? await mutate(transaction) : await (await getPrisma()).$transaction(mutate);
 
-  // 记录变更日志（在事务外异步执行）
+  // 独立调用沿用异步日志，文章联合更新时日志随事务提交。
   if (userId && removedPostIds.length > 0) {
+    const prisma = transaction ?? await getPrisma();
     // 获取合集当前所有文章（已移除后的状态）
     const currentPosts = await prisma.tbCollectionPost.findMany({
       where: { collection_id: collectionId },
@@ -594,12 +597,14 @@ export async function removePostsFromCollection(
       valueType: ValueType.ARRAY,
     }];
 
-    createChangeLogsAsync({
+    const log = {
       entityId: collectionId,
       entityType: EntityType.COLLECTION,
       changes,
       userId,
-    });
+    };
+    if (transaction) await createChangeLogs(log, transaction);
+    else void createChangeLogsAsync(log);
   }
 
   return true;
@@ -650,8 +655,8 @@ export async function updateCollectionsOrder(
 /**
  * 获取文章所属的合集
  */
-export async function getCollectionsByPostId(postId: number): Promise<PostCollectionInfo[]> {
-  const prisma = await getPrisma();
+export async function getCollectionsByPostId(postId: number, tx?: Prisma.TransactionClient): Promise<PostCollectionInfo[]> {
+  const prisma = tx ?? await getPrisma();
 
   const relations = await prisma.tbCollectionPost.findMany({
     where: {

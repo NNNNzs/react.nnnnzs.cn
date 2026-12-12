@@ -509,17 +509,26 @@ export async function updatePost(
   createdBy?: number
 ): Promise<SerializedPost | null> {
   const prisma = await getPrisma();
-  const now = new Date();
-
-  // 先获取原文章数据，用于获取原始发布日期
-  const existingPost = await prisma.tbPost.findUnique({
-    where: { id },
+  const result = await prisma.$transaction(async tx => {
+    const before = await tx.tbPost.findUnique({ where: { id } });
+    if (!before) return null;
+    const after = await writePostUpdate(tx, before, data, createdBy);
+    return { before, after };
   });
+  if (!result) return null;
+  schedulePostEmbedding(result.before, result.after);
+  return serializePost(result.after);
+}
 
-  if (!existingPost) {
-    return null;
-  }
-
+/** 只写当前事务，队列及缓存任务由调用方在提交后调度。 */
+export async function writePostUpdate(
+  prisma: Prisma.TransactionClient,
+  existingPost: TbPost,
+  data: Partial<TbPost>,
+  createdBy?: number,
+) {
+  const id = existingPost.id;
+  const now = new Date();
   const updateData: Record<string, unknown> = {
     updated: now,
   };
@@ -587,7 +596,6 @@ export async function updatePost(
   if (data.layout !== undefined) updateData.layout = data.layout;
   if (data.content !== undefined) {
     updateData.content = data.content;
-  } else {
   }
   if (data.description !== undefined) updateData.description = data.description;
   if (data.hide !== undefined) updateData.hide = data.hide;
@@ -618,32 +626,25 @@ export async function updatePost(
     updateData
   );
 
-  // 调试日志：显示检测到的变更
-  console.log('🔍 检测到字段变更:', {
-    totalChanges: changes.length,
-    changes: changes.map(c => ({
-      field: c.fieldName,
-      display: c.displayName,
-      oldValue: c.oldValue,
-      newValue: c.newValue,
-    })),
-    updateDataKeys: Object.keys(updateData),
-  });
-
   if (changes.length > 0) {
     await createChangeLogs({
       entityId: id,
       entityType: EntityType.POST,
       changes,
       userId: createdBy,
-    });
+    }, prisma);
   }
 
   // 内容修订始终保留版本；回收站中的文章在明确恢复前不能重新进入向量检索。
   if (hasContentUpdate && updatedPost.content) {
-    await createPostVersion(id, updatedPost.content, createdBy);
+    await createPostVersion(id, updatedPost.content, createdBy, prisma);
   }
 
+  return updatedPost;
+}
+
+export function schedulePostEmbedding(existingPost: TbPost, updatedPost: TbPost) {
+  const id = updatedPost.id;
   const action = postEmbeddingAction(existingPost, updatedPost);
   if (action) {
     void queueEmbedPost({
@@ -655,8 +656,6 @@ export async function updatePost(
       action,
     }).catch(error => console.error(`文章 ${id} 添加到向量化队列失败`, error));
   }
-
-  return serializePost(updatedPost);
 }
 
 export class BatchPostSeoIndexingError extends Error {

@@ -145,6 +145,13 @@ return NextResponse.json(successResponse(data), {
 
 ## 服务层规范
 
+### 文章编辑事务
+
+- HTTP PUT、PATCH 与 MCP 的 `post_update` 统一调用 [editArticle](../../src/services/edit-article.ts)。入口保留协议校验及认证，服务内复核功能权限和数据范围。
+- 合集增删、文章、计数、变更日志和版本共用同一个 Prisma 事务。涉及这些操作的辅助函数须接收事务客户端，禁止在事务中另开数据库连接执行写入。
+- 只有事务提交后才调度缓存刷新和向量任务。遵循[文章变更矩阵](vector-search.md)，回收站内修改不触发公开刷新。
+- 独立的历史版本回滚仍使用 `updatePost` 和回滚缓存策略。并发版本唯一性与持久任务恢复分别由 #10、#11 跟踪。
+
 ### 服务层组织
 - 位置：`src/services/` 目录
 - 命名：按业务模块命名（如 `post.ts`, `user.ts`）

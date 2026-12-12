@@ -3,7 +3,7 @@
  */
 
 import { getPrisma } from '@/lib/prisma';
-import type { TbPostVersion } from '@/generated/prisma-client/client';
+import type { Prisma, TbPostVersion } from '@/generated/prisma-client/client';
 
 /**
  * 创建文章版本
@@ -16,9 +16,10 @@ import type { TbPostVersion } from '@/generated/prisma-client/client';
 export async function createPostVersion(
   postId: number,
   content: string,
-  createdBy?: number
+  createdBy?: number,
+  tx?: Prisma.TransactionClient,
 ): Promise<TbPostVersion> {
-  const prisma = await getPrisma();
+  const prisma = tx ?? await getPrisma();
 
   // 获取当前最大版本号
   const maxVersion = await prisma.tbPostVersion.findFirst({

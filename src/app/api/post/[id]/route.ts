@@ -8,7 +8,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getPostById, getPostByIdIncludingDeleted, getPostByTitle, updatePost, deletePost } from '@/services/post';
+import { getPostById, getPostByIdIncludingDeleted, getPostByTitle, deletePost } from '@/services/post';
+import { editArticle, EditArticleError } from '@/services/edit-article';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { canViewPost, requirePermission, hasDataPermission } from '@/lib/permission';
 import { POST_VIEW, POST_EDIT, POST_DELETE } from '@/constants/permissions';
@@ -144,7 +145,7 @@ export async function GET(
 /**
  * 更新文章
  */
-export async function PUT(
+async function handleEdit(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
@@ -158,117 +159,11 @@ export async function PUT(
 
     const { id } = await context.params;
     const postId = Number(id);
-
-    // 先获取文章，检查数据权限
-    const existingPost = await getPostByIdIncludingDeleted(postId);
-    if (!existingPost) {
-      return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
-    }
-
-    // 检查数据权限
-    if (!hasDataPermission(user, POST_EDIT, existingPost.created_by)) {
-      return NextResponse.json(errorResponse('无权限编辑此文章'), { status: 403 });
-    }
-    const shouldRefreshPublicState = existingPost.is_delete === 0;
-    const beforeCollections = shouldRefreshPublicState
-      ? await bestEffortCacheRead(
-        `post:${postId}:before-collections`,
-        () => getCollectionsByPostId(postId),
-        [],
-      )
-      : [];
-
-    const body = await request.json();
-
-    // 使用Zod验证输入
-    const validationResult = updatePostSchema.safeParse(body);
-    if (!validationResult.success) {
-      const errorMessages = validationResult.error.issues
-        .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-        .join('; ');
-      return NextResponse.json(
-        errorResponse(`输入验证失败: ${errorMessages}`),
-        { status: 400 }
-      );
-    }
-
-    const updatedPost = await updatePost(
-      postId,
-      validationResult.data as Partial<import('@/generated/prisma-client/client').TbPost>,
-      user.id
-    );
-
-    if (!updatedPost) {
-      return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
-    }
-
-    if (shouldRefreshPublicState) {
-      const afterCollections = await bestEffortCacheRead(
-        `post:${postId}:after-collections`,
-        () => getCollectionsByPostId(postId),
-        [],
-      );
-      scheduleCacheImpact(collectPostCacheImpact({
-        kind: 'update',
-        before: existingPost,
-        after: updatedPost,
-        beforeCollections,
-        afterCollections,
-        changedFields: Object.keys(validationResult.data),
-      }));
-    }
-
-    // 注意：向量化现在在 updatePost 函数中通过增量向量化处理（创建版本和chunk记录）
-    // 这里不再需要单独调用 embedPost
-
-    return NextResponse.json(successResponse(canViewPost(user, updatedPost) ? updatedPost : { id: postId }));
-  } catch (error) {
-    console.error('更新文章失败:', error);
-    return NextResponse.json(errorResponse('更新文章失败'), { status: 500 });
-  }
-}
-
-/**
- * 部分更新文章
- */
-export async function PATCH(
-  request: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
-  try {
-    // 权限检查
-    const check = await requirePermission(request, POST_EDIT);
-    if ('error' in check) {
-      return NextResponse.json(errorResponse(check.error), { status: check.status });
-    }
-    const { user } = check;
-
-    const { id } = await context.params;
-    const postId = Number(id);
-
-    // 先获取文章，检查数据权限
-    const existingPost = await getPostByIdIncludingDeleted(postId);
-    if (!existingPost) {
-      return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
-    }
-
-    // 检查数据权限
-    if (!hasDataPermission(user, POST_EDIT, existingPost.created_by)) {
-      return NextResponse.json(errorResponse('无权限编辑此文章'), { status: 403 });
-    }
-    const shouldRefreshPublicState = existingPost.is_delete === 0;
-    const beforeCollections = shouldRefreshPublicState
-      ? await bestEffortCacheRead(
-        `post:${postId}:before-collections`,
-        () => getCollectionsByPostId(postId),
-        [],
-      )
-      : [];
 
     const body = await request.json();
 
     // 检查是否有要更新的字段
-    if (!body || Object.keys(body).length === 0) {
+    if (request.method === 'PATCH' && (!body || Object.keys(body).length === 0)) {
       return NextResponse.json(
         errorResponse('请求体不能为空，至少需要提供一个要更新的字段'),
         { status: 400 }
@@ -287,41 +182,23 @@ export async function PATCH(
       );
     }
 
-    const updatedPost = await updatePost(
-      postId,
-      validationResult.data as Partial<import('@/generated/prisma-client/client').TbPost>,
-      user.id
-    );
-
-    if (!updatedPost) {
-      return NextResponse.json(errorResponse('文章不存在'), { status: 404 });
-    }
-
-    if (shouldRefreshPublicState) {
-      const afterCollections = await bestEffortCacheRead(
-        `post:${postId}:after-collections`,
-        () => getCollectionsByPostId(postId),
-        [],
-      );
-      scheduleCacheImpact(collectPostCacheImpact({
-        kind: 'update',
-        before: existingPost,
-        after: updatedPost,
-        beforeCollections,
-        afterCollections,
-        changedFields: Object.keys(validationResult.data),
-      }));
-    }
-
-    // 注意：向量化现在在 updatePost 函数中通过增量向量化处理（创建版本和chunk记录）
-    // 这里不再需要单独调用 embedPost
-
-    return NextResponse.json(successResponse(canViewPost(user, updatedPost) ? updatedPost : { id: postId }));
+    const input = validationResult.data;
+    const tags = Array.isArray(input.tags) ? input.tags.filter(Boolean).join(',') || null : input.tags;
+    const data = { ...input, tags };
+    if (tags === undefined) delete data.tags;
+    const result = await editArticle(user, postId, data);
+    return NextResponse.json(successResponse(result));
   } catch (error) {
-    console.error('部分更新文章失败:', error);
-    return NextResponse.json(errorResponse('部分更新文章失败'), { status: 500 });
+    if (error instanceof EditArticleError) {
+      return NextResponse.json(errorResponse(error.message), { status: error.status });
+    }
+    console.error('更新文章失败:', error);
+    return NextResponse.json(errorResponse('更新文章失败'), { status: 500 });
   }
 }
+
+export const PUT = handleEdit;
+export const PATCH = handleEdit;
 
 /**
  * 删除文章（软删除）

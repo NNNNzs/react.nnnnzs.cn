@@ -493,81 +493,12 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'update_article',
     handler: async (args, user) => {
-      const { getPostByIdIncludingDeleted, updatePost } = await import('@/services/post');
-      const { addPostsToCollection, removePostsFromCollection, getCollectionBySlug, getCollectionsByPostId } = await import('@/services/collection');
-      const { collectPostCacheImpact } = await import('@/lib/cache-impact');
-      const { scheduleCacheImpact } = await import('@/services/cache-refresh');
-      const { bestEffortCacheRead } = await import('@/services/cache-impact-snapshot');
-      const postId = args.id as number;
-      const [before, beforeCollections] = await Promise.all([
-        bestEffortCacheRead(
-          `post:${postId}:mcp-before-update`,
-          () => getPostByIdIncludingDeleted(postId),
-          null,
-        ),
-        bestEffortCacheRead(
-          `post:${postId}:mcp-before-collections`,
-          () => getCollectionsByPostId(postId),
-          [],
-        ),
-      ]);
-
-      // 提取合集操作参数，不传给 updatePost
-      const { add_to_collections, remove_from_collections, ...postArgs } = args;
-
-      // 解析合集标识（支持 slug 或 ID）为数字 ID
-      const resolveCollectionIds = async (raw: string | undefined): Promise<number[]> => {
-        if (!raw) return [];
-        const tokens = String(raw).split(',').map(s => s.trim()).filter(Boolean);
-        const ids: number[] = [];
-        for (const token of tokens) {
-          const num = Number(token);
-          if (!isNaN(num)) {
-            ids.push(num);
-          } else {
-            // 尝试按 slug 查找
-            const col = await getCollectionBySlug(token);
-            if (col) ids.push(col.id);
-          }
-        }
-        return ids;
-      };
-
-      // 处理添加到合集
-      if (add_to_collections) {
-        const colIds = await resolveCollectionIds(add_to_collections as string);
-        for (const colId of colIds) {
-          await addPostsToCollection(colId, [postId], user.id);
-        }
-      }
-
-      // 处理从合集移除
-      if (remove_from_collections) {
-        const colIds = await resolveCollectionIds(remove_from_collections as string);
-        for (const colId of colIds) {
-          await removePostsFromCollection(colId, [postId], user.id);
-        }
-      }
-
-      const after = await updatePost(postId, postArgs, user.id);
-      if (after) {
-        scheduleCacheImpact(collectPostCacheImpact({
-          kind: 'update',
-          before,
-          after,
-          beforeCollections,
-          afterCollections: await bestEffortCacheRead(
-            `post:${postId}:mcp-after-collections`,
-            () => getCollectionsByPostId(postId),
-            [],
-          ),
-          changedFields: [
-            ...Object.keys(postArgs),
-            ...(add_to_collections || remove_from_collections ? ['collections'] : []),
-          ],
-        }));
-      }
-      return after && !canViewPost(user, after) ? { id: after.id } : after;
+      const { editArticle } = await import('@/services/edit-article');
+      const { id, add_to_collections, remove_from_collections, ...data } = args;
+      return editArticle(user, Number(id), data, {
+        add: String(add_to_collections ?? ''),
+        remove: String(remove_from_collections ?? ''),
+      });
     },
     getOwnerId: (resource) => (resource as { created_by?: number })?.created_by,
   },
