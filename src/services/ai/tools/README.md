@@ -24,6 +24,7 @@ Chat、Create、Topic Agent 共用同一套 LangChain 工具定义，并把工�
 | 工具 | Chat | Create | Topic |
 | --- | --- | --- | --- |
 | `search_articles` | 是 | 否 | 否 |
+| `search_public_profile` | 是 | 否 | 否 |
 | `search_posts` | 是 | 是 | 是 |
 | `get_post_content` | 否 | 是 | 是 |
 | `search_collection` / `github_search` | 是 | 否 | 否 |

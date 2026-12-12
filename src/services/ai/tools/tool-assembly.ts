@@ -1,6 +1,8 @@
+import { agentToolPolicy, type AgentScene } from './tool-policy';
 import type { StructuredTool } from '@langchain/core/tools';
 
 export function assembleAgentTools(
+  scene: AgentScene,
   ...groups: ReadonlyArray<ReadonlyArray<StructuredTool>>
 ): StructuredTool[] {
   const tools = groups.flat();
@@ -10,6 +12,7 @@ export function assembleAgentTools(
     if (names.has(currentTool.name)) {
       throw new Error(`Agent 工具名称重复：${currentTool.name}`);
     }
+    agentToolPolicy(scene, currentTool.name);
     names.add(currentTool.name);
   }
 

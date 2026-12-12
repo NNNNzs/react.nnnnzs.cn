@@ -43,6 +43,7 @@ const newTopicTools = buildTopicTools({
 assert.deepEqual(toolNames(chatTools), [
   'search_articles',
   'search_posts',
+  'search_public_profile',
   'search_collection',
   'github_search',
   'web_search',
@@ -82,7 +83,7 @@ assert.deepEqual(schemaKeys(findTool(topicTools, 'get_current_topic')), []);
 assert.equal(findTool(createTools, 'emit_draft_patch').returnDirect, true);
 
 assert.throws(
-  () => assembleAgentTools([findTool(chatTools, 'search_posts')], [findTool(createTools, 'search_posts')]),
+  () => assembleAgentTools('chat', [findTool(chatTools, 'search_posts')], [findTool(createTools, 'search_posts')]),
   /Agent 工具名称重复：search_posts/,
 );
 assert.equal(
