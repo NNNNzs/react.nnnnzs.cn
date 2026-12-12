@@ -91,7 +91,15 @@ export class TaskQueue<TTask extends QueueTask> {
       return false;
     }
 
-    this.queue.push(task);
+    this.addLatest(task);
+    return true;
+  }
+
+  /** 仅供可合并的任务使用。同一 ID 最多一个执行中、一个等待中。 */
+  addLatest(task: TTask, merge?: (waiting: TTask, incoming: TTask) => TTask): void {
+    const index = this.queue.findIndex(item => item.id === task.id);
+    if (index < 0) this.queue.push(task);
+    else this.queue[index] = merge ? merge(this.queue[index], task) : task;
     this.queue.sort((a, b) => {
       if (a.priority !== b.priority) {
         return a.priority - b.priority;
@@ -104,8 +112,6 @@ export class TaskQueue<TTask extends QueueTask> {
     } else {
       this.schedule();
     }
-
-    return true;
   }
 
   addBatch(tasks: TTask[]) {
@@ -172,8 +178,10 @@ export class TaskQueue<TTask extends QueueTask> {
       this.processing.size < this.options.concurrency &&
       this.queue.length > 0
     ) {
-      const task = this.queue.shift();
-      if (!task) break;
+      // 跳过前序尚未完成的任务，其他 ID 仍可使用空闲并发位。
+      const index = this.queue.findIndex(item => !this.processing.has(item.id));
+      if (index < 0) break;
+      const [task] = this.queue.splice(index, 1);
 
       this.processing.set(task.id, task);
       void this.runTask(task);

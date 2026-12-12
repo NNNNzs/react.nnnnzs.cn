@@ -42,7 +42,7 @@ interface EmbedTask {
 | retryDelay | 5000 ms |
 | checkInterval | 1000 ms |
 
-数字越小优先级越高；同优先级按 `addTime` 排序。`TaskQueue` 用字符串化 `postId` 去重，已等待或处理中的文章不会重复入队。
+数字越小优先级越高；同优先级按 `addTime` 排序。`TaskQueue` 用字符串化 `postId` 去重，等待时合并，处理中保留一个串行后继。每次执行和重试均从数据库重读未删除文章，避免使用旧正文。
 
 ## 状态流转
 

@@ -20,7 +20,7 @@
 `TaskQueue` 提供以下通用能力：
 
 - 按 `priority` 和 `addTime` 排序，数字越小优先级越高。
-- 使用任务 `id` 去重，避免同一任务同时位于等待队列和处理中集合。
+- 默认 `add` 拒绝重复 ID。向量任务使用 `addLatest` 合并等待请求，同一 ID 运行期间最多保留一个后继，不并行执行。
 - 使用 `concurrency` 控制并发 worker 数量。
 - 使用 `maxRetries` 和 `retryDelay` 执行自动重试。
 - 通过 `getStatus()` 暴露 `queueLength`、`processingCount`、等待任务、处理中任务和运行状态。

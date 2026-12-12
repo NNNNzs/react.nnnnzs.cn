@@ -91,7 +91,7 @@ class EmbeddingQueue {
    * 添加任务到队列
    */
   add(task: EmbedTask): void {
-    this.queue.add({
+    this.queue.addLatest({
       id: String(task.postId),
       type: 'embedding',
       payload: task,
@@ -144,11 +144,19 @@ class EmbeddingQueue {
 
     await this.updatePostStatus(postId, EmbedStatus.PROCESSING);
 
+    // 保存回调可能乱序到达，每次执行（包括重试）以当前文章为准。
+    const prisma = await getPrisma();
+    const current = await prisma.tbPost.findUnique({
+      where: { id: postId, is_delete: 0 },
+      select: { title: true, content: true, hide: true },
+    });
+    if (!current) return;
+
     await simpleEmbedPost({
-      postId: task.postId,
-      title: task.title,
-      content: task.content,
-      hide: task.hide,
+      postId,
+      title: current.title ?? '',
+      content: current.content,
+      hide: current.hide ?? '0',
     });
 
     await this.updatePostStatus(postId, EmbedStatus.COMPLETED, {
@@ -188,8 +196,12 @@ class EmbeddingQueue {
         updateData.rag_updated_at = options.ragUpdatedAt;
       }
 
-      await prisma.tbPost.update({
-        where: { id: postId },
+      await prisma.tbPost.updateMany({
+        where: {
+          id: postId, is_delete: 0,
+          // 新请求已写 pending 时，旧任务不得回写终态。
+          ...(status === EmbedStatus.PROCESSING ? {} : { rag_status: EmbedStatus.PROCESSING }),
+        },
         data: updateData,
       });
     } catch (error) {
@@ -277,7 +289,7 @@ export async function queueEmbedPosts(postIds: number[]): Promise<void> {
   // 批量更新状态
   await prisma.tbPost.updateMany({
     where: {
-      id: { in: postIds },
+      id: { in: postIds }, is_delete: 0,
     },
     data: {
       rag_status: EmbedStatus.PENDING,
