@@ -31,7 +31,7 @@ function normalizeEmbeddingBaseUrl(baseUrl: string): string {
 /**
  * 获取嵌入模型实例
  */
-async function getEmbeddingModel(): Promise<OpenAIEmbeddings> {
+async function getEmbeddingModel(signal?: AbortSignal): Promise<OpenAIEmbeddings> {
   // 从数据库读取配置（如果配置缺失会直接抛错）
   const config = await getAIConfig('embedding');
 
@@ -48,6 +48,12 @@ async function getEmbeddingModel(): Promise<OpenAIEmbeddings> {
     model: config.model,
     configuration: {
       baseURL: normalizeEmbeddingBaseUrl(config.base_url),
+      ...(signal ? {
+        fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+          signal.throwIfAborted();
+          return fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
+        },
+      } : {}),
     },
     // 不同供应商对 dimensions 参数的支持不同，由 Provider 模型配置决定是否发送。
     ...(config.send_dimensions !== false ? { dimensions: configuredDimensions } : {}),
@@ -81,30 +87,26 @@ export async function embedText(text: string): Promise<number[]> {
  */
 export async function embedTexts(
   texts: string[],
-  batchSize: number = 50
+  batchSize: number = 50,
+  signal?: AbortSignal,
 ): Promise<number[][]> {
   if (!texts || texts.length === 0) {
     return [];
   }
 
+  signal?.throwIfAborted();
   // 过滤空文本
   const validTexts = texts.filter((text) => text && text.trim().length > 0);
   if (validTexts.length === 0) {
     return [];
   }
 
-  // 如果文本数量小于批次大小，直接处理
-  if (validTexts.length <= batchSize) {
-    const embeddings = await getEmbeddingModel();
-    const vectors = await embeddings.embedDocuments(validTexts);
-    return vectors;
-  }
-
   // 分批处理
-  const embeddings = await getEmbeddingModel();
+  const embeddings = await getEmbeddingModel(signal);
   const allVectors: number[][] = [];
 
   for (let i = 0; i < validTexts.length; i += batchSize) {
+    signal?.throwIfAborted();
     const batch = validTexts.slice(i, i + batchSize);
 
     try {
@@ -118,13 +120,13 @@ export async function embedTexts(
           error.message.includes('Request Entity Too Large') ||
           'status' in error && (error as { status: number }).status === 413);
 
-      if (is413Error) {
+      if (is413Error && batchSize > 10) {
         console.warn(
           `⚠️ 遇到 413 错误，减小批次大小从 ${batchSize} 到 ${Math.max(10, Math.floor(batchSize / 2))} 重试`
         );
         // 递归调用，使用更小的批次大小
         const smallerBatchSize = Math.max(10, Math.floor(batchSize / 2));
-        const retryVectors = await embedTexts(batch, smallerBatchSize);
+        const retryVectors = await embedTexts(batch, smallerBatchSize, signal);
         allVectors.push(...retryVectors);
       } else {
         throw error;

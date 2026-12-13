@@ -82,3 +82,20 @@ test('reports authentication failures without exposing OpenViking response detai
   assert.equal(response.error, 'OpenViking 身份认证失败，请检查博客专用只读 API 密钥是否有效。');
   assert.doesNotMatch(JSON.stringify(response), /test-key|Invalid API key/);
 });
+
+test('调用方取消时同时中止公开资料 HTTP 请求', async () => {
+  process.env.OPENVIKING_PROFILE_URL = 'https://openviking.example/';
+  process.env.OPENVIKING_PROFILE_API_KEY = 'test-key';
+  const controller = new AbortController();
+  let cancelled = false;
+  globalThis.fetch = async (_url, init) => {
+    const signal = init?.signal;
+    assert.ok(signal);
+    signal.addEventListener('abort', () => { cancelled = true; });
+    controller.abort();
+    signal.throwIfAborted();
+    throw Error('未收到请求取消信号');
+  };
+  await assert.rejects(searchPublicProfileTool.invoke({ query: 'test' }, { signal: controller.signal }));
+  assert.equal(cancelled, true);
+});

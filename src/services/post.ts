@@ -1,3 +1,4 @@
+import { normalizeTags, postChanges } from '@/modules/post/domain/changes';
 import type { AuthUser } from '@/types/auth';
 import { readablePostWhere } from '@/lib/permission';
 import { getPrisma } from '@/lib/prisma';
@@ -11,7 +12,9 @@ import type {
 import { Prisma, type TbPost } from '@/generated/prisma-client/client';
 import dayjs from 'dayjs';
 import { createPostVersion } from '@/services/post-version';
-import { queueEmbedPost } from '@/services/embedding';
+import { postEmbeddingAction } from '@/services/embedding/post-impact';
+import { wakeIndexJob } from '@/services/embedding';
+import { lockPost, recordIndexJob } from './embedding/index-outbox';
 import { detectChanges } from '@/services/entity-change-detector';
 import { createChangeLogs } from '@/services/entity-change-log';
 import { EntityType } from '@/types/entity-change';
@@ -347,6 +350,7 @@ async function createPostWithPath(
   data: Omit<Prisma.TbPostUncheckedCreateInput, 'path' | 'slug' | 'slug_pending'>,
   slug: string | null,
   manual: boolean,
+  onCreate: (post: TbPost, tx: Prisma.TransactionClient) => Promise<void>,
 ) {
   const prisma = await getPrisma();
   let baseSlug = slug;
@@ -365,9 +369,12 @@ async function createPostWithPath(
           },
           select: { id: true },
         });
-        return previous ? null : tx.tbPost.create({
+        if (previous) return null;
+        const created = await tx.tbPost.create({
           data: { ...data, path, slug: candidate, slug_pending: !manual },
         });
+        await onCreate(created, tx);
+        return created;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
       if (post) return post;
     } catch (error) {
@@ -399,7 +406,10 @@ async function createPostWithPath(
  * - tags: 接收数组或字符串，手动转换为逗号分隔的字符串存储
  * - date/updated: 接收 Date 对象
  */
-export async function createPost(data: Partial<Omit<TbPost, 'tags'>> & { tags?: string | string[] | null }): Promise<SerializedPost> {
+export async function createPost(
+  data: Partial<Omit<TbPost, 'tags'>> & { tags?: string | string[] | null },
+  attach?: (postId: number, tx: Prisma.TransactionClient) => Promise<void>,
+): Promise<SerializedPost> {
   const manualSlug = data.slug?.trim();
   if (manualSlug && !isPostSlug(manualSlug)) throw new PostSlugError(POST_SLUG_ERROR, 400);
   const now = new Date();
@@ -410,27 +420,7 @@ export async function createPost(data: Partial<Omit<TbPost, 'tags'>> & { tags?: 
   // 生成或使用提供的 cover
   const cover = data.cover || genCover(dateValue);
 
-  // 处理 tags: 手动转换为逗号分隔的字符串
-  // 输入: ['tag1', 'tag2'] 或 'tag1,tag2'
-  // 输出: 'tag1,tag2' (存储到数据库)
-  let tagsString: string | null = null;
-  if (data.tags !== undefined && data.tags !== null) {
-    // 类型守卫：允许运行时接收 string 或 string[]
-    const rawTags = data.tags as string | string[];
-    if (Array.isArray(rawTags)) {
-      // 数组 → 字符串
-      const filteredTags = rawTags
-        .filter(Boolean)
-        .map((tag: string) => String(tag).trim())
-        .filter(Boolean);
-      tagsString = filteredTags.length > 0 ? filteredTags.join(',') : null;
-    } else if (typeof rawTags === 'string') {
-      // 字符串 → 清理后的字符串
-      tagsString = rawTags.trim() || null;
-    } else {
-      throw new Error('tags must be an array or string');
-    }
-  }
+  const tagsString = normalizeTags(data.tags);
 
   const result = await createPostWithPath({
     title: data.title || null,
@@ -453,38 +443,16 @@ export async function createPost(data: Partial<Omit<TbPost, 'tags'>> & { tags?: 
     // RAG 状态初始化
     rag_status: 'pending',
     rag_error: null,
-  }, manualSlug || null, Boolean(manualSlug));
-
-  const changes = detectChanges(EntityType.POST, {}, result as unknown as Record<string, unknown>);
-  if (changes.length > 0) {
+  }, manualSlug || null, Boolean(manualSlug), async (post, tx) => {
+    const changes = detectChanges(EntityType.POST, {}, post as unknown as Record<string, unknown>);
     await createChangeLogs({
-      entityId: result.id,
-      entityType: EntityType.POST,
-      changes,
-      userId: data.created_by ?? undefined,
-    });
-  }
-
-  if (result.content) {
-    await createPostVersion(result.id, result.content, data.created_by ?? undefined);
-  }
-
-  // 异步添加到向量化队列（不阻塞响应）
-  if (result.content) {
-    (async () => {
-      try {
-        await queueEmbedPost({
-          postId: result.id,
-          title: result.title || '',
-          content: result.content,
-          hide: result.hide || '0',
-          priority: 5, // 新文章优先级略高
-        });
-      } catch (error) {
-        console.error(`❌ 添加文章 ${result.id} 到向量化队列失败:`, error);
-      }
-    })();
-  }
+      entityId: post.id, entityType: EntityType.POST, changes, userId: data.created_by ?? undefined,
+    }, tx);
+    if (post.content) await createPostVersion(post.id, post.content, data.created_by ?? undefined, tx);
+    await attach?.(post.id, tx);
+    await recordIndexJob(tx, post.id, 'rebuild');
+  });
+  wakeIndexJob(result.id, result.title);
 
   // 固定链接生成在后台执行；失败不会影响文章保存，slug_pending 会在下次启动时恢复任务。
   if (!manualSlug && result.slug_pending) {
@@ -494,113 +462,16 @@ export async function createPost(data: Partial<Omit<TbPost, 'tags'>> & { tags?: 
   return serializePost(result);
 }
 
-/**
- * 更新文章
- *
- * 说明：
- * - tags: 接收数组或字符串，手动转换为逗号分隔的字符串存储
- * - date: 接收 Date 对象
- * - createdBy: 创建人ID（可选，用于版本管理）
- */
-export async function updatePost(
-  id: number,
+/** 只写当前事务，队列及缓存任务由调用方在提交后调度。 */
+export async function writePostUpdate(
+  prisma: Prisma.TransactionClient,
+  existingPost: TbPost,
   data: Partial<TbPost>,
-  createdBy?: number
-): Promise<SerializedPost | null> {
-  const prisma = await getPrisma();
-  const now = new Date();
-
-  // 先获取原文章数据，用于获取原始发布日期
-  const existingPost = await prisma.tbPost.findUnique({
-    where: { id },
-  });
-
-  if (!existingPost) {
-    return null;
-  }
-
-  const updateData: Record<string, unknown> = {
-    updated: now,
-  };
-
-  // 检查内容是否有更新
-  const hasContentUpdate = data.content !== undefined && data.content !== existingPost.content;
-
-  // 处理 tags: 手动转换为字符串格式
-  if (data.tags !== undefined) {
-    if (data.tags === null) {
-      updateData.tags = null;
-    } else {
-      const rawTags = data.tags as string | string[];
-      if (Array.isArray(rawTags)) {
-        // 数组 → 字符串
-        const filteredTags = rawTags
-          .filter(Boolean)
-          .map((tag: string) => String(tag).trim())
-          .filter(Boolean);
-        updateData.tags = filteredTags.length > 0 ? filteredTags.join(',') : null;
-      } else if (typeof rawTags === 'string') {
-        // 字符串 → 清理后的字符串
-        updateData.tags = rawTags.trim() || null;
-      } else {
-        throw new Error('tags must be an array, string, or null');
-      }
-    }
-  }
-
-  // 处理日期：统一转换为 Date 对象
-  if (data.date !== undefined && data.date !== null) {
-    const newDate = new Date(data.date);
-    updateData.date = newDate;
-
-    // 调试日志：比较日期
-    const oldDate = existingPost.date;
-    console.log('📅 日期变更检测:', {
-      oldDate: oldDate?.toISOString(),
-      newDate: newDate.toISOString(),
-      oldTimestamp: oldDate ? Math.floor(oldDate.getTime() / 1000) : null,
-      newTimestamp: Math.floor(newDate.getTime() / 1000),
-      isChanged: oldDate ? Math.floor(oldDate.getTime() / 1000) !== Math.floor(newDate.getTime() / 1000) : 'no old date',
-    });
-  }
-
-  if (data.title) updateData.title = data.title;
-
-  // 处理 cover 字段
-  // - undefined: 不传该字段，不更新 cover（保持原值）
-  // - null 或空字符串: 自动生成 cover
-  // - 具体值: 使用该值
-  if (data.cover !== undefined) {
-    if (data.cover === '' || data.cover === null) {
-      // 显式设置为空时，自动生成
-      const dateForCover = (updateData.date as Date) || existingPost.date;
-      updateData.cover = genCover(dateForCover);
-    } else {
-      // 使用传入的值
-      updateData.cover = data.cover;
-    }
-  }
-
-  // 添加其他字段
-  if (data.category !== undefined) updateData.category = data.category;
-  if (data.layout !== undefined) updateData.layout = data.layout;
-  if (data.content !== undefined) {
-    updateData.content = data.content;
-  } else {
-  }
-  if (data.description !== undefined) updateData.description = data.description;
-  if (data.hide !== undefined) updateData.hide = data.hide;
-  const nextHide = data.hide ?? existingPost.hide;
-  if (nextHide === '1') {
-    // 隐藏文章会返回 404；即使请求同时传入 true，也必须禁止索引。
-    updateData.seo_indexable = false;
-  } else if (data.seo_indexable !== undefined) {
-    updateData.seo_indexable = data.seo_indexable;
-  }
-  if (data.visitors !== undefined) updateData.visitors = data.visitors;
-  if (data.likes !== undefined) updateData.likes = data.likes;
-
-
+  createdBy?: number,
+  rollback = false,
+) {
+  const id = existingPost.id;
+  const { updateData, hasContentUpdate } = postChanges(existingPost, data, new Date(), genCover);
   const updatedPost = await prisma.tbPost.update({
     where: { id },
     data: updateData,
@@ -617,53 +488,22 @@ export async function updatePost(
     updateData
   );
 
-  // 调试日志：显示检测到的变更
-  console.log('🔍 检测到字段变更:', {
-    totalChanges: changes.length,
-    changes: changes.map(c => ({
-      field: c.fieldName,
-      display: c.displayName,
-      oldValue: c.oldValue,
-      newValue: c.newValue,
-    })),
-    updateDataKeys: Object.keys(updateData),
-  });
-
   if (changes.length > 0) {
     await createChangeLogs({
       entityId: id,
       entityType: EntityType.POST,
       changes,
       userId: createdBy,
-    });
+    }, prisma);
   }
 
   // 内容修订始终保留版本；回收站中的文章在明确恢复前不能重新进入向量检索。
-  if (hasContentUpdate && updatedPost.content) {
-    await createPostVersion(id, updatedPost.content, createdBy);
-
-    if (updatedPost.is_delete === 0) {
-      // 异步执行，不阻塞响应
-      (async () => {
-        try {
-          // 添加到向量化队列（使用新的简化向量化服务）
-          await queueEmbedPost({
-            postId: id,
-            title: updatedPost.title || '',
-            content: updatedPost.content || '',
-            hide: updatedPost.hide || '0',
-            priority: 5, // 更新文章优先级略高
-          });
-
-        } catch (error) {
-          console.error(`❌ 文章 ${id} 添加到向量化队列失败:`, error);
-          // 失败不影响文章更新
-        }
-      })();
-    }
-  }
-
-  return serializePost(updatedPost);
+  const version = rollback || (hasContentUpdate && updatedPost.content)
+    ? await createPostVersion(id, updatedPost.content, createdBy, prisma)
+    : null;
+  const action = postEmbeddingAction(existingPost, updatedPost);
+  if (action) await recordIndexJob(prisma, id, action);
+  return { after: updatedPost, version, action };
 }
 
 export class BatchPostSeoIndexingError extends Error {
@@ -755,55 +595,20 @@ export async function updatePostsSeoIndexing(
 /**
  * 删除文章
  */
-export async function deletePost(id: number): Promise<boolean> {
-  const prisma = await getPrisma();
-  const result = await prisma.tbPost.update({
-    where: { id },
-    data: {
-      is_delete: 1,
-    },
+export async function setPostDeletion(id: number, deleted: boolean) {
+  const db = await getPrisma();
+  const post = await db.$transaction(async tx => {
+    await lockPost(tx, id);
+    const before = await tx.tbPost.findUnique({ where: { id } });
+    if (!before || before.is_delete === Number(deleted)) return null;
+    const after = await tx.tbPost.update({
+      where: { id }, data: { is_delete: Number(deleted), updated: new Date() },
+    });
+    await refreshCollectionArticleCountsForPost(id, tx);
+    await recordIndexJob(tx, id, deleted ? 'delete' : 'rebuild');
+    return after;
   });
-
-  await refreshCollectionArticleCountsForPost(id, prisma);
-
-  // 异步删除向量数据（不阻塞响应）
-  if (result) {
-    (async () => {
-      try {
-        const { removePostEmbeddings } = await import('@/services/embedding');
-        await removePostEmbeddings(id);
-      } catch (error) {
-        console.error(`❌ 删除文章 ${id} 的向量数据失败:`, error);
-      }
-    })();
-  }
-
-  return !!result;
-}
-
-/**
- * 恢复软删除文章。
- *
- * 向量重建和公开缓存刷新由调用方在恢复成功后显式触发，避免编辑回收站内容时
- * 意外产生公开侧副作用。
- */
-export async function restorePost(id: number): Promise<SerializedPost | null> {
-  const prisma = await getPrisma();
-  const existingPost = await prisma.tbPost.findUnique({ where: { id } });
-
-  if (!existingPost || existingPost.is_delete === 0) {
-    return null;
-  }
-
-  const restoredPost = await prisma.tbPost.update({
-    where: { id },
-    data: {
-      is_delete: 0,
-      updated: new Date(),
-    },
-  });
-
-  await refreshCollectionArticleCountsForPost(id, prisma);
-
-  return serializePost(restoredPost);
+  if (!post) return null;
+  wakeIndexJob(id, post.title);
+  return serializePost(post);
 }

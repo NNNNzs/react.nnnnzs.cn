@@ -13,8 +13,9 @@
 
 import type { AuthUser } from '@/types/auth';
 import type { Prisma } from '@/generated/prisma-client/client';
-import { CONFIG_EDIT, FILE_UPLOAD } from '@/constants/permissions';
-import { canViewPost, hasDataPermission } from '@/lib/permission';
+import { updateDescriptor as configUpdateRoute } from '@/app/api/config/[id]/route';
+import { FILE_UPLOAD } from '@/constants/permissions';
+import { hasDataPermission } from '@/lib/permission';
 import type { ApiDescriptor } from '@/types/api-descriptor';
 import { hasDraftAssetSelections } from '@/lib/content-draft-assets';
 import { z } from 'zod';
@@ -146,39 +147,9 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'create_article',
     handler: async (args, user) => {
-      const { createPost } = await import('@/services/post');
-      const { addPostsToCollection, getCollectionBySlug, getCollectionsByPostId } = await import('@/services/collection');
-      const { collectPostCacheImpact } = await import('@/lib/cache-impact');
-      const { scheduleCacheImpact } = await import('@/services/cache-refresh');
-      const { bestEffortCacheRead } = await import('@/services/cache-impact-snapshot');
+      const { createArticle } = await import('@/modules/post');
       const { collections, ...postArgs } = args;
-
-      const post = await createPost({ ...postArgs, created_by: user.id });
-
-      if (collections) {
-        const tokens = String(collections).split(',').map(s => s.trim()).filter(Boolean);
-        for (const token of tokens) {
-          const num = Number(token);
-          const collectionId = !isNaN(num)
-            ? num
-            : (await getCollectionBySlug(token))?.id;
-
-          if (collectionId) {
-            await addPostsToCollection(collectionId, [post.id], user.id);
-          }
-        }
-      }
-
-      scheduleCacheImpact(collectPostCacheImpact({
-        kind: 'create',
-        after: post,
-        afterCollections: await bestEffortCacheRead(
-          `post:${post.id}:mcp-create-collections`,
-          () => getCollectionsByPostId(post.id),
-          [],
-        ),
-      }));
-      return post;
+      return createArticle(user, postArgs, String(collections ?? ''));
     },
   },
   {
@@ -493,81 +464,12 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'update_article',
     handler: async (args, user) => {
-      const { getPostByIdIncludingDeleted, updatePost } = await import('@/services/post');
-      const { addPostsToCollection, removePostsFromCollection, getCollectionBySlug, getCollectionsByPostId } = await import('@/services/collection');
-      const { collectPostCacheImpact } = await import('@/lib/cache-impact');
-      const { scheduleCacheImpact } = await import('@/services/cache-refresh');
-      const { bestEffortCacheRead } = await import('@/services/cache-impact-snapshot');
-      const postId = args.id as number;
-      const [before, beforeCollections] = await Promise.all([
-        bestEffortCacheRead(
-          `post:${postId}:mcp-before-update`,
-          () => getPostByIdIncludingDeleted(postId),
-          null,
-        ),
-        bestEffortCacheRead(
-          `post:${postId}:mcp-before-collections`,
-          () => getCollectionsByPostId(postId),
-          [],
-        ),
-      ]);
-
-      // 提取合集操作参数，不传给 updatePost
-      const { add_to_collections, remove_from_collections, ...postArgs } = args;
-
-      // 解析合集标识（支持 slug 或 ID）为数字 ID
-      const resolveCollectionIds = async (raw: string | undefined): Promise<number[]> => {
-        if (!raw) return [];
-        const tokens = String(raw).split(',').map(s => s.trim()).filter(Boolean);
-        const ids: number[] = [];
-        for (const token of tokens) {
-          const num = Number(token);
-          if (!isNaN(num)) {
-            ids.push(num);
-          } else {
-            // 尝试按 slug 查找
-            const col = await getCollectionBySlug(token);
-            if (col) ids.push(col.id);
-          }
-        }
-        return ids;
-      };
-
-      // 处理添加到合集
-      if (add_to_collections) {
-        const colIds = await resolveCollectionIds(add_to_collections as string);
-        for (const colId of colIds) {
-          await addPostsToCollection(colId, [postId], user.id);
-        }
-      }
-
-      // 处理从合集移除
-      if (remove_from_collections) {
-        const colIds = await resolveCollectionIds(remove_from_collections as string);
-        for (const colId of colIds) {
-          await removePostsFromCollection(colId, [postId], user.id);
-        }
-      }
-
-      const after = await updatePost(postId, postArgs, user.id);
-      if (after) {
-        scheduleCacheImpact(collectPostCacheImpact({
-          kind: 'update',
-          before,
-          after,
-          beforeCollections,
-          afterCollections: await bestEffortCacheRead(
-            `post:${postId}:mcp-after-collections`,
-            () => getCollectionsByPostId(postId),
-            [],
-          ),
-          changedFields: [
-            ...Object.keys(postArgs),
-            ...(add_to_collections || remove_from_collections ? ['collections'] : []),
-          ],
-        }));
-      }
-      return after && !canViewPost(user, after) ? { id: after.id } : after;
+      const { editArticle } = await import('@/modules/post');
+      const { id, add_to_collections, remove_from_collections, ...data } = args;
+      return editArticle(user, Number(id), data, {
+        add: String(add_to_collections ?? ''),
+        remove: String(remove_from_collections ?? ''),
+      });
     },
     getOwnerId: (resource) => (resource as { created_by?: number })?.created_by,
   },
@@ -577,28 +479,8 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     mcpEnabled: true,
     mcpToolName: 'delete_article',
     handler: async (args, user) => {
-      const { getPostByIdIncludingDeleted, deletePost } = await import('@/services/post');
-      const { getCollectionsByPostId } = await import('@/services/collection');
-      const { collectPostCacheImpact } = await import('@/lib/cache-impact');
-      const { scheduleCacheImpact } = await import('@/services/cache-refresh');
-      const { bestEffortCacheRead } = await import('@/services/cache-impact-snapshot');
-      const postId = args.id as number;
-      const post = await getPostByIdIncludingDeleted(postId);
-      const beforeCollections = await bestEffortCacheRead(
-        `post:${postId}:mcp-before-delete-collections`,
-        () => getCollectionsByPostId(postId),
-        [],
-      );
-      const success = await deletePost(postId);
-      if (success && post) {
-        scheduleCacheImpact(collectPostCacheImpact({
-          kind: 'delete',
-          before: post,
-          after: null,
-          beforeCollections,
-        }));
-      }
-      return { success, post: post && canViewPost(user, post) ? post : null };
+      const { deleteArticle } = await import('@/modules/post');
+      return deleteArticle(user, getPositiveId(args, '文章'));
     },
     getOwnerId: (resource) => (resource as { created_by?: number })?.created_by,
   },
@@ -790,16 +672,7 @@ export const API_REGISTRY: ApiRegistryEntry[] = [
     apiPath: '/api/collection/[id]',
     mcpEnabled: false,
   },
-  // ---- 配置模块（无 descriptor，保持内联）----
-  {
-    code: 'config_update',
-    name: '修改配置',
-    module: 'config',
-    apiPath: '/api/config/[key]',
-    method: 'PUT',
-    mcpEnabled: false,
-    permissionCode: CONFIG_EDIT,
-  },
+  { ...configUpdateRoute, apiPath: '/api/config/[id]', mcpEnabled: false },
   // ---- AI 供应商管理 ----
   { ...aiProvidersGet, apiPath: '/api/config/ai/providers', mcpEnabled: false },
   { ...aiProvidersCreate, apiPath: '/api/config/ai/providers', mcpEnabled: false },

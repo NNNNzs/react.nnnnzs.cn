@@ -1,76 +1,60 @@
 name: Docker Release
 
-# 推送到 main 分支时触发，在 job 中判断是否跳过
+# 生产只有受控的 main 路径；标签不再部署，手动执行也只允许 main。
 on:
   workflow_dispatch:
+    inputs:
+      confirm_index_cutover:
+        description: '首次切换：已停旧读写及消费者、确认同一时间点的 MySQL / Qdrant 备份和版本查重'
+        type: boolean
+        default: false
   push:
-    branches:
-      - main
-    tags:
-      - 'v*.*.*'
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blog-production
+  cancel-in-progress: false
 
 jobs:
   skip-check:
-    name: 检查是否跳过构建
+    name: 检查发布条件
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     outputs:
       should_build: ${{ steps.commit-check.outputs.should_build }}
-      changed_files: ${{ steps.commit-check.outputs.changed_files }}
     steps:
-      - name: 检出代码
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: 检查最新提交信息
+          persist-credentials: false
+      - name: 审核切换状态和变更范围
         id: commit-check
+        env:
+          CUTOVER_DONE: ${{ vars.POST_INDEX_CUTOVER_COMPLETE }}
+          CONFIRM: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_index_cutover }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          COMMIT_MSG=$(git log -1 --pretty=format:"%s" ${{ github.sha }})
-          echo "提交信息: ${COMMIT_MSG}"
-
-          # 覆盖本次 push 的完整提交范围，而不是只比较最后一个 commit
-          BASE_COMMIT="${{ github.event.before }}"
-          if [ -n "$BASE_COMMIT" ] &&
-             [ "$BASE_COMMIT" != "0000000000000000000000000000000000000000" ] &&
-             git cat-file -e "${BASE_COMMIT}^{commit}" 2>/dev/null; then
-            CHANGED_FILES=$(git diff --name-only "$BASE_COMMIT" "${{ github.sha }}")
-          else
-            CHANGED_FILES=$(git diff-tree --root --no-commit-id --name-only -r "${{ github.sha }}")
+          set -euo pipefail
+          if [[ "$CUTOVER_DONE" != true && "$CONFIRM" != true ]]; then
+            echo "首次索引切换等待维护窗口；未构建、未连接生产库、未发布。详见 docs/rules/database.md。" >> "$GITHUB_STEP_SUMMARY"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "更改的文件:"
-          echo "$CHANGED_FILES"
-          # 输出变更文件列表供后续步骤使用
-          {
-            echo "changed_files<<EOF"
-            echo "$CHANGED_FILES"
-            echo "EOF"
-          } >> $GITHUB_OUTPUT
-
-          # 检查是否仅更改了 docs 目录、.md 文件或非 workflow 的 CI 配置
-          NON_DOCS_COUNT=$(echo "$CHANGED_FILES" | grep -vE '^docs/' | grep -vE '\.md$' | grep -vE '^\.github/(?!workflows)' | wc -l)
-
-          # 跳过 docs: 和 chore: 开头的提交
-          if echo "$COMMIT_MSG" | grep -qE '^(docs|chore)(\(.+\))?:'; then
-            echo "should_build=false" >> $GITHUB_OUTPUT
-            echo "⏭️ 跳过构建（提交信息）：${COMMIT_MSG}"
-          elif [ "$NON_DOCS_COUNT" -eq 0 ]; then
-            echo "should_build=false" >> $GITHUB_OUTPUT
-            echo "⏭️ 跳过构建（仅 docs 更改）"
-          else
-            echo "should_build=true" >> $GITHUB_OUTPUT
-            echo "🔨 需要构建：${COMMIT_MSG}"
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- . ':(exclude)docs/**' ':(exclude)**/*.md' ':(exclude)*.md'; then
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
 
   build-and-deploy:
     name: 构建并部署
     needs: skip-check
-    if: |
-      always() && (
-        needs.skip-check.result == 'success' && needs.skip-check.outputs.should_build == 'true'
-      || github.event_name != 'push'
-      || github.ref != 'refs/heads/main'
-      )
+    if: github.ref == 'refs/heads/main' && needs.skip-check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     env:
       IMAGE_NAME: nnnnzs/react-nnnnzs-cn
@@ -80,6 +64,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: 设置版本号
         id: version
@@ -151,7 +136,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
             ${{ env.IMAGE_NAME }}:${{ steps.version.outputs.VERSION }}
           cache-from: type=gha,scope=release-build
           cache-to: type=gha,scope=release-build,mode=max
@@ -190,44 +175,78 @@ jobs:
           bytes=$(jq -er '[.layers[].size] | add' <<< "$manifest")
           echo "- Linux amd64 镜像压缩层合计 $bytes 字节" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 服务器部署
+      - name: 在变更数据库前核对实际部署入口和镜像
         uses: appleboy/ssh-action@v1.0.3
         env:
-          changed_files: ${{ needs.skip-check.outputs.changed_files }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          DEPLOY_SCRIPT: ${{ secrets.DEPLOY_SCRIPT }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_DIGEST: ${{ steps.image.outputs.digest }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: ${{ secrets.DEPLOY_PORT || 22 }}
-          envs: changed_files
+          envs: DEPLOY_DIR,DEPLOY_SCRIPT,RELEASE_SHA,RELEASE_DIGEST
           command_timeout: 20m
           script: |
-            set -e
-            cd ${{ secrets.DEPLOY_DIR }}
-            # 拉取最新代码（deploy.sh、purge_cdn.py 等脚本依赖此步骤）
-            if [ -d ".git" ]; then
-              echo "📥 拉取最新代码..."
-              # 先 stash 本地修改，pull 后再恢复
-              git stash || true
-              git fetch --all --tags --prune || true
-              git pull origin main || echo "⚠️  git pull 失败，使用现有代码继续部署"
-              git stash pop || true
-            fi
-            # 写入变更文件列表（临时文件，deploy 后清理）
-            echo "${changed_files}" > /tmp/.deploy_changed_files
-            if [ -f "${{ secrets.DEPLOY_SCRIPT }}" ]; then
-              bash "${{ secrets.DEPLOY_SCRIPT }}" || {
-                echo "❌ 服务器部署脚本执行失败" >&2
-                exit 1
-              }
-            else
-              "${{ secrets.DEPLOY_SCRIPT }}" || {
-                echo "❌ 服务器部署脚本执行失败" >&2
-                exit 1
-              }
-            fi
-            rm -f /tmp/.deploy_changed_files
-            echo "✅ 部署完成！"
+            set -eu
+            cd "$DEPLOY_DIR"
+            test "$(git branch --show-current)" = main
+            git diff --quiet HEAD --
+            git fetch --no-tags origin main
+            test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SHA"
+            git merge --ff-only "$RELEASE_SHA"
+            test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+            bash scripts/deploy/release-hook.sh preflight
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: 准备数据库校验工具（不传生产配置）
+        env:
+          DATABASE_URL: mysql://test:test@127.0.0.1:1/test
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+
+      - name: 核验生产结构，仅明确确认后执行文章索引定向升级
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CONFIRM: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_index_cutover }}
+        run: |
+          set -euo pipefail
+          if [[ "$CONFIRM" == true ]]; then
+            pnpm exec tsx scripts/deploy/upgrade-post-index.ts --apply
+          else
+            pnpm exec prisma migrate diff --from-config-datasource --to-schema prisma/schema --exit-code
+          fi
+
+      - name: 按已核验的 digest 部署并验证运行镜像
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          DEPLOY_SCRIPT: ${{ secrets.DEPLOY_SCRIPT }}
+          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_DIGEST: ${{ steps.image.outputs.digest }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          envs: DEPLOY_DIR,DEPLOY_SCRIPT,RELEASE_SHA,RELEASE_DIGEST
+          command_timeout: 20m
+          script: |
+            set -eu
+            cd "$DEPLOY_DIR"
+            bash scripts/deploy/release-hook.sh deploy
+
+      - name: 健康检查通过后再更新兼容的 latest 标签
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: docker buildx imagetools create --tag "$IMAGE_NAME:latest" "$IMAGE_NAME@$DIGEST"
 
       - name: 通知博客部署状态
         if: always()

@@ -5,13 +5,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { createPost, PostSlugError } from '@/services/post';
+import { createArticle } from '@/modules/post';
+import { PostSlugError } from '@/services/post';
 import { requirePermission } from '@/lib/permission';
 import { POST_CREATE } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import type { ApiDescriptor } from '@/types/api-descriptor';
-import { collectPostCacheImpact } from '@/lib/cache-impact';
-import { scheduleCacheImpact } from '@/services/cache-refresh';
 import { isPostSlug, POST_SLUG_ERROR } from '@/lib/post-path';
 
 /** 接口自描述信息 */
@@ -47,6 +46,7 @@ const createPostSchema = z.object({
   slug: z.string().trim().refine((slug) => !slug || isPostSlug(slug), POST_SLUG_ERROR).optional(),
   content: z.string().min(1, '内容不能为空'),
   category: z.string().optional().nullable(),
+  collections: z.string().optional(),
   tags: z.union([
     z.array(z.string()),
     z.string(),
@@ -85,21 +85,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await createPost({
-      ...validationResult.data,
-      // 创建人使用当前登录用户
-      created_by: user.id,
-    });
-
-    // 注意：createPost 服务层已经自动将文章添加到向量化队列
-    // 无需在此处手动调用向量化接口
-
-    scheduleCacheImpact(collectPostCacheImpact({
-      kind: 'create',
-      after: result,
-      afterCollections: [],
-    }));
-
+    const { collections, ...data } = validationResult.data;
+    const result = await createArticle(user, data, collections);
     return NextResponse.json(successResponse(result, '创建成功'));
   } catch (error) {
     if (error instanceof PostSlugError) {

@@ -3,7 +3,7 @@
  */
 
 import { getPrisma } from '@/lib/prisma';
-import type { TbPostVersion } from '@/generated/prisma-client/client';
+import type { Prisma, TbPostVersion } from '@/generated/prisma-client/client';
 
 /**
  * 创建文章版本
@@ -16,9 +16,11 @@ import type { TbPostVersion } from '@/generated/prisma-client/client';
 export async function createPostVersion(
   postId: number,
   content: string,
-  createdBy?: number
+  createdBy: number | undefined,
+  tx: Prisma.TransactionClient,
 ): Promise<TbPostVersion> {
-  const prisma = await getPrisma();
+  // 调用者须在同一事务中新建文章或先锁定文章行。
+  const prisma = tx;
 
   // 获取当前最大版本号
   const maxVersion = await prisma.tbPostVersion.findFirst({
@@ -84,14 +86,9 @@ export async function getPostVersion(
 ): Promise<TbPostVersion | null> {
   const prisma = await getPrisma();
 
-  const versionRecord = await prisma.tbPostVersion.findFirst({
-    where: {
-      post_id: postId,
-      version: version,
-    },
+  return prisma.tbPostVersion.findUnique({
+    where: { post_id_version: { post_id: postId, version } },
   });
-
-  return versionRecord;
 }
 
 /**
@@ -116,28 +113,4 @@ export async function getCurrentVersion(postId: number): Promise<number> {
   });
 
   return maxVersion?.version || 0;
-}
-
-/**
- * 回滚到指定版本
- * 回滚本质：使用指定版本的内容生成新版本
- * 
- * @param postId 文章ID
- * @param targetVersion 目标版本号
- * @param createdBy 创建人ID（可选）
- * @returns 新创建的版本记录
- */
-export async function rollbackToVersion(
-  postId: number,
-  targetVersion: number,
-  createdBy?: number
-): Promise<TbPostVersion> {
-  // 获取目标版本的内容
-  const targetVersionRecord = await getPostVersion(postId, targetVersion);
-  if (!targetVersionRecord) {
-    throw new Error(`版本 ${targetVersion} 不存在`);
-  }
-
-  // 使用目标版本的内容创建新版本
-  return createPostVersion(postId, targetVersionRecord.content, createdBy);
 }

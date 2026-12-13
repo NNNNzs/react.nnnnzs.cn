@@ -62,7 +62,7 @@ const githubSearchLangChainTool = tool(
   },
 );
 
-export const chatTools = assembleAgentTools([
+export const chatTools = assembleAgentTools('chat', [
   searchArticlesLangChainTool,
   searchPostsLangChainTool,
   searchPublicProfileTool,

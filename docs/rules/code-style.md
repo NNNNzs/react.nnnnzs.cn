@@ -500,3 +500,7 @@ flowchart LR
 #### 在线编辑器
 
 使用 [Mermaid Live Editor](https://mermaid.live) 进行可视化编辑和预览。
+
+## 依赖边界
+
+客户端文件禁止直接引用 Prisma 或 server-only。运行 `pnpm check:architecture` 检查 src 下静态运行时导入，包括相对路径、@/ 与再导出。动态加载、类型和生成代码不在环检测范围内。现有环基线为空。发现新增环时将共享逻辑移入独立文件，避免组件反向引用自己的入口。

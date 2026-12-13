@@ -82,3 +82,10 @@ export function hasDraftAssetSelections(
 ) {
   return Boolean(assets?.length);
 }
+
+// 提案和确认接口共用，禁止模型指定素材 ID 或创建人。
+export const proposedImagesSchema = z.array(z.object({
+  imageUrl: z.string().trim().url().max(5000).refine(value => value.startsWith('https://'), '图片必须使用 HTTPS'),
+  title: z.string().trim().max(255).optional(),
+  group: z.string().trim().max(60).optional(),
+}).strict()).min(1).max(12);

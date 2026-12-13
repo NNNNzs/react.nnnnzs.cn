@@ -44,6 +44,7 @@ export function buildTopicTools(params: BuildTopicToolsParams): StructuredTool[]
   });
 
   return assembleAgentTools(
+    'topic',
     [topicListPromptsTool, topicLoadPromptTemplateTool],
     [
       ...readTools,

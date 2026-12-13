@@ -41,10 +41,9 @@
 - 配置工具：`src/lib/ai-config.ts`（场景: `embedding`）
 
 **向量化流程**:
-1. 删除旧向量
-2. 文本切片
-3. 批量生成向量
-4. 插入 Qdrant
+1. 事务记录任务并领取租约。
+2. 文本切片、批量生成向量并写入新代次。
+3. 校验租约并切换当前代次，再清理旧数据。
 
 ### 向量存储
 **位置**: `src/services/embedding/vector-store.ts`
@@ -63,6 +62,7 @@ DIMENSION: 1024
 - 配置工具：`src/lib/vector-db-config.ts`
 
 **Payload 结构**:
+- `generation` 为本次写入代次，老数据可缺省
 - `post_id`: 文章 ID
 - `chunk_index`: 块索引
 - `chunk_text`: 块内容
@@ -76,7 +76,7 @@ DIMENSION: 1024
 **队列配置**:
 - 并发数: 2
 - 最大重试: 2 次
-- 重试延迟: 5000ms
+- 重试延迟依次为 5 秒和 10 秒，调度扫描间隔 15 秒。
 
 **优先级**:
 - 1: 手动触发
@@ -84,11 +84,11 @@ DIMENSION: 1024
 - 10: 批量处理
 
 ### 语义搜索
-**位置**: `src/services/embedding/search.ts`
+**位置**: `src/services/embedding/vector-store.ts（searchSimilarVectors）与 src/services/ai/tools/search-articles.ts`
 
 **默认参数**:
 - `limit`: 10
-- `scoreThreshold`: 0.7
+- 公开 RAG 还需通过 `getIndexablePostsByIds` 复核数据库可见性。
 
 **返回结果**:
 - `postId`: 文章 ID
@@ -119,7 +119,7 @@ DIMENSION: 1024
 ## 注意事项
 
 ⚠️ **重要**:
-- 文章更新时必须添加到向量化队列
+- 依据下方变更矩阵判定是否入队。
 - 使用队列系统异步执行（不要同步等待）
 - 处理 API 限流错误
 - 记录向量化状态到 `rag_status` 和 `rag_error`
@@ -128,10 +128,24 @@ DIMENSION: 1024
 - 发送向量数据到客户端
 - 在客户端直接调用 Embedding API
 - 同步等待向量化完成（会阻塞 API）
-- 删除文章时不同步删除向量
+- 软删除后保留可检索的旧向量
 
 ✅ **应该做的事**:
 - 使用队列系统异步处理向量化
 - 实现重试机制处理 API 错误
-- 全量更新向量（删除旧的，插入新的）
+- 重建时先写新代次，发布成功后才清理旧数据
 - 定期检查 `rag_status` 和 `rag_error`
+
+## 文章变更矩阵
+
+以 `src/services/embedding/post-impact.ts` 为准。同一文章在单进程内串行处理，合并时重建优先。
+
+| 变更 | 动作 |
+|---|---|
+| 正文变化，含同时改标题、隐藏状态 | 全量重建，空正文清理旧向量 |
+| 只改标题或 hide | 已完成时更新全部切片的 payload，缺少向量或前次未完成时重建 |
+| 只改 SEO、浏览量、点赞 | 不入队，检索继续复核数据库 |
+| 回收站内编辑 | 不入队 |
+| 软删除、恢复 | 删除向量、恢复时重建 |
+
+运行 `node --import tsx --test src/services/embedding/post-impact.test.ts src/services/queue/task-queue.test.ts`。联调时还需确认 Qdrant 所有切片的标题与 hide 同步，公开且允许收录后可召回。

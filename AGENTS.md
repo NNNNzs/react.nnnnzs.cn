@@ -1,6 +1,6 @@
 # Codex Instructions
 
-Use @CLAUDE.md as the source of truth for this project.
+先阅读[共享协作规范](docs/agent/core.md)，按任务查阅对应文档。以下为 Codex 环境补充。
 
 Production website: `https://www.nnnnzs.cn`. `react.nnnnzs.cn` is the repository and package name; do not infer a public URL from it. For deployment and URL settings, see `docs/rules/project-overview.md` and `docs/rules/environment-variables.md`.
 
@@ -11,11 +11,6 @@ Codex-first Agent Skills live in `.agents/skills/` and are committed as the shar
 - [mac] `/Users/nnnnzs/project/react.nnnnzs.cn` 为开发工作区；本项目结构同步使用 `pnpm prisma:push`，无需手写建表 SQL。
 - 用户已授权功能实施时，完成必要的开发库同步和最小初始化；先审查差异，遇到数据丢失或范围外变更再核对。
 - 项目操作以当前仓库规范为准，不套用其他项目的 SQL 发布流程；云数据库地址不代表生产环境。
-
-## 功能规划
-
-- [全站访客与访问统计](docs/designs/features/visitor-analytics.md)：GA4 累计 PV/UV、访问会话、后台看板、只读凭据与配置初始化。
-- [文章固定链接与旧地址迁移](docs/designs/features/article-permalinks.md)：英文或拼音短链接、历史地址 308 重定向与 SEO 切换。
 
 ## Blender MCP
 

@@ -238,7 +238,7 @@ export async function POST(request: NextRequest) {
 
 ### API 接口自描述
 
-每个 `route.ts` 文件应导出 `descriptor` 常量，定义接口元数据。**descriptor 是元数据的唯一 Source of Truth**，`api-registry.ts` 通过 import 展开使用，不再重复定义。
+单操作 `route.ts` 导出 `descriptor`，多操作按 `getDescriptor`、`updateDescriptor` 等名称导出（扫描器识别以 `Descriptor` 结尾的导出），定义接口元数据。**descriptor 是元数据的唯一 Source of Truth**，`api-registry.ts` 通过 import 展开使用，不再重复定义。
 
 后台三类配置来源不要混用：
 
@@ -372,3 +372,7 @@ if (hasPermission(COLLECTION_VIEW)) {
 - **权限码常量**: `src/constants/permissions.ts`（仅代码引用）
 - **权限检查函数**: `src/lib/permission.ts`
 - **权限查询服务**: `src/services/permission.ts`
+
+### 注册表与路由验收
+
+执行 `pnpm test:offline` 会扫描 route.ts 的 descriptor 和多方法导出，核对 API_REGISTRY 的路径、方法、权限、工具名和 handler。素材创建、图片生成和语音工具存在协议专用参数，差异在 scripts/checks/contracts.test.cjs 内逐字段列出。配置编辑使用 /api/config/[id]，发布后按既有流程同步注册表。

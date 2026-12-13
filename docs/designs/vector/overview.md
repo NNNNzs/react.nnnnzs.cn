@@ -24,55 +24,7 @@
 
 ### 整体架构
 
-```mermaid
-flowchart TB
-    subgraph Business["业务层 post.ts"]
-        A1["createPost / updatePost"]
-        A2["queueEmbedPost 添加任务到队列"]
-        A3["更新 rag_status 和 rag_error"]
-    end
-
-    subgraph Queue["队列系统 embedding-queue.ts"]
-        B1["内存优先级队列"]
-        B2["并发控制 Concurrency = 2"]
-        B3["错误重试 Max Retries = 2"]
-    end
-
-    subgraph Embedder["向量化服务 simple-embedder.ts"]
-        C1["1. 删除旧向量<br/>deleteVectorsByPostId"]
-        C2["2. 文本切片<br/>splitMarkdownIntoChunks"]
-        C3["3. 批量生成向量<br/>embedTexts"]
-        C4["4. 插入新向量<br/>insertVectors"]
-    end
-
-    subgraph Splitter["文本切片 text-splitter.ts"]
-        D1["按标题分块<br/>splitMarkdownByHeadings"]
-        D2["普通文本切片<br/>splitTextIntoChunks"]
-        D3["内容清理<br/>normalizeContent"]
-        D4["保留代码块标记: 语言块"]
-        D5["保留行内代码内容"]
-        D6["移除 Markdown 语法"]
-    end
-
-    subgraph API["OpenAI-compatible Embedding Provider"]
-        E1["Provider / 模型来自 embedding 场景绑定"]
-        E2["当前 Qdrant collection 维度: 1024"]
-        E3["批量调用: 减少请求次数"]
-    end
-
-    subgraph Qdrant["Qdrant 向量数据库"]
-        F1["Collection: post_vectors"]
-        F2["Vector Size: 1024"]
-        F3["Distance: Cosine"]
-        F4["Payload: postId, chunkIndex,<br/>chunkText, title, hide"]
-    end
-
-    Business --> Queue
-    Queue --> Embedder
-    Embedder --> Splitter
-    Embedder --> API
-    Embedder --> Qdrant
-```
+文章事务记录索引意图，后台按租约消费。正文重建、元数据复制和删除都通过数据库代次指针发布。阅读[队列与恢复](queue.md)以及[向量存储](storage.md)。
 
 ### 核心组件
 
@@ -144,48 +96,6 @@ model TbPost {
 }
 ```
 
-## 向量化流程
-
-```typescript
-// src/services/embedding/simple-embedder.ts
-
-export async function simpleEmbedPost(
-  params: SimpleEmbedParams
-): Promise<SimpleEmbedResult> {
-  const { postId, title, content, hide = '0' } = params;
-
-  // 1. 删除旧向量
-  await deleteVectorsByPostId(postId);
-
-  // 2. 文本切片
-  const chunks = splitMarkdownIntoChunks(content, {
-    chunkSize: 500,      // 每个片段的最大字符数
-    chunkOverlap: 100,   // 片段之间的重叠字符数
-    minChunkSize: 100,   // 最小片段字符数
-  });
-
-  // 3. 批量生成向量
-  const texts = chunks.map((c) => c.text);
-  const embeddings = await embedTexts(texts);
-
-  // 4. 准备向量数据
-  const vectorItems: VectorDataItem[] = chunks.map((chunk, index) => ({
-    postId,
-    chunkIndex: index,
-    chunkText: chunk.text,  // 保留完整内容（不过度清理）
-    title,
-    hide,
-    embedding: embeddings[index],
-    createdAt: Date.now(),
-  }));
-
-  // 5. 插入向量
-  const insertedCount = await insertVectors(vectorItems);
-
-  return { insertedCount, chunkCount: chunks.length };
-}
-```
-
 ## API 端点
 
 | 端点 | 方法 | 说明 |
@@ -245,27 +155,6 @@ services:
 3. **输入验证**
    - 文章内容长度限制
    - 防止恶意向量化（如大量垃圾数据）
-
-## 扩展性
-
-### 未来改进方向
-
-1. **持久化队列**
-   - 使用 Redis / BullMQ
-   - 支持任务持久化
-   - 支持分布式部署
-
-2. **智能切片**
-   - 代码块单独切片
-   - 提取代码注释和变量名
-
-3. **多模型支持**
-   - 支持多种 Embedding 模型
-   - 支持本地模型（如 Ollama）
-
-4. **向量优化**
-   - 量化向量（Float32 → Int8）
-   - 减少 Qdrant 存储空间
 
 ## 参考资料
 

@@ -3,6 +3,9 @@
  * 将向量数据存储到 Qdrant 向量数据库
  */
 
+import { randomUUID } from 'node:crypto';
+import { getPrisma } from '@/lib/prisma';
+import { splitMarkdownIntoChunks } from './text-splitter';
 import { getQdrantClient, QDRANT_COLLECTION_CONFIG } from '@/lib/qdrant';
 
 /**
@@ -33,7 +36,7 @@ export interface VectorDataItem {
  * @param items 向量数据项数组
  * @returns 插入成功的数量
  */
-export async function insertVectors(items: VectorDataItem[]): Promise<number> {
+export async function insertVectors(items: VectorDataItem[], generation: string, signal?: AbortSignal): Promise<number> {
   if (!items || items.length === 0) {
     return 0;
   }
@@ -60,216 +63,119 @@ export async function insertVectors(items: VectorDataItem[]): Promise<number> {
     throw error;
   }
 
-  try {
+  // 验证向量维度
+  const expectedDimension = QDRANT_COLLECTION_CONFIG.DIMENSION;
+  const firstEmbedding = items[0]?.embedding;
+  if (firstEmbedding && firstEmbedding.length !== expectedDimension) {
+    throw new Error(
+      `向量维度不匹配：期望 ${expectedDimension}，实际 ${firstEmbedding.length}`
+    );
+  }
+
+  // 准备 Qdrant 格式的数据点
+  const points = items.map((item, index) => {
     // 验证向量维度
-    const expectedDimension = QDRANT_COLLECTION_CONFIG.DIMENSION;
-    const firstEmbedding = items[0]?.embedding;
-    if (firstEmbedding && firstEmbedding.length !== expectedDimension) {
+    if (item.embedding.length !== expectedDimension) {
       throw new Error(
-        `向量维度不匹配：期望 ${expectedDimension}，实际 ${firstEmbedding.length}`
+        `第 ${index} 个向量的维度不匹配：期望 ${expectedDimension}，实际 ${item.embedding.length}`
       );
     }
 
-    // 准备 Qdrant 格式的数据点
-    const points = items.map((item, index) => {
-      // 验证向量维度
-      if (item.embedding.length !== expectedDimension) {
-        throw new Error(
-          `第 ${index} 个向量的维度不匹配：期望 ${expectedDimension}，实际 ${item.embedding.length}`
-        );
-      }
-
-      // 验证向量数据有效性
-      const invalidValues = item.embedding.filter(
-        (val) => !Number.isFinite(val) || isNaN(val)
+    // 验证向量数据有效性
+    const invalidValues = item.embedding.filter(
+      (val) => !Number.isFinite(val) || isNaN(val)
+    );
+    if (invalidValues.length > 0) {
+      throw new Error(
+        `第 ${index} 个向量包含无效值（NaN 或 Infinity），共 ${invalidValues.length} 个`
       );
-      if (invalidValues.length > 0) {
-        throw new Error(
-          `第 ${index} 个向量包含无效值（NaN 或 Infinity），共 ${invalidValues.length} 个`
-        );
+    }
+
+    // 确保向量是普通数组，不是 TypedArray
+    const vector = Array.from(item.embedding);
+
+    const pointId = randomUUID();
+    return {
+      id: pointId,
+      vector,
+      payload: {
+        generation,
+        [QDRANT_COLLECTION_CONFIG.POST_ID_FIELD]: Number(item.postId), // 确保是数字类型
+        [QDRANT_COLLECTION_CONFIG.CHUNK_INDEX_FIELD]: Number(item.chunkIndex), // 确保是数字类型
+        [QDRANT_COLLECTION_CONFIG.CHUNK_TEXT_FIELD]: String(item.chunkText),
+        title: String(item.title),
+        [QDRANT_COLLECTION_CONFIG.HIDE_FIELD]: String(item.hide), // 确保是字符串类型
+        created_at: Number(item.createdAt), // 确保是数字类型
+        chunk_id: item.chunkId || String(pointId), // 保存 Chunk ID 用于删除
+      },
+    };
+  });
+
+  for (let i = 0; i < points.length; i += 100) {
+    signal?.throwIfAborted();
+    await client.upsert(COLLECTION_NAME, { wait: true, points: points.slice(i, i + 100) });
+  }
+  return points.length;
+}
+
+function generationFilter(postId: number, generation: string | null) {
+  return { must: [
+    { key: QDRANT_COLLECTION_CONFIG.POST_ID_FIELD, match: { value: postId } },
+    generation ? { key: 'generation', match: { value: generation } } : { is_empty: { key: 'generation' } },
+  ] };
+}
+
+export async function discardGeneration(postId: number, generation: string | null) {
+  const client = await getQdrantClient();
+  await client.delete(QDRANT_COLLECTION_CONFIG.COLLECTION_NAME, {
+    wait: true, filter: generationFilter(postId, generation),
+  });
+}
+
+/** 复用已发布向量，无需调用模型。复制到新代次，避免迟到的元数据任务覆盖当前数据。 */
+export async function stageMetadata(
+  postId: number, previous: string | null, generation: string, title: string, hide: string,
+  content: string, signal?: AbortSignal,
+) {
+  const client = await getQdrantClient();
+  const collection = QDRANT_COLLECTION_CONFIG.COLLECTION_NAME;
+  let offset: string | number | undefined;
+  let count = 0;
+  // 旧数据没有发布指针。核对所有切片后才能复用，不能把分批失败留下的残片当成完整正文。
+  const legacy = previous === null ? splitMarkdownIntoChunks(content) : null;
+  const matched = new Set<number>();
+  do {
+    signal?.throwIfAborted();
+    const page = await client.scroll(collection, {
+      filter: generationFilter(postId, previous), offset, limit: 100, with_payload: true, with_vector: true,
+    });
+    signal?.throwIfAborted();
+    const points = page.points.map(point => {
+      if (legacy) {
+        const index = point.payload?.[QDRANT_COLLECTION_CONFIG.CHUNK_INDEX_FIELD];
+        if (typeof index === 'number' && legacy[index]
+          && point.payload?.[QDRANT_COLLECTION_CONFIG.CHUNK_TEXT_FIELD] === legacy[index].text) matched.add(index);
       }
-
-      // 确保向量是普通数组，不是 TypedArray
-      const vector = Array.from(item.embedding);
-
-      // Qdrant 只接受无符号整数或 UUID 作为 ID
-      // 使用 postId * 100000 + chunkIndex 生成唯一整数 ID
-      // 假设 postId < 100000，chunkIndex < 100000，这样可以保证唯一性
-      const pointId = item.postId * 100000 + item.chunkIndex;
-
+      if (!Array.isArray(point.vector)) throw new Error('文章切片缺少向量');
       return {
-        id: pointId, // 使用整数 ID（Qdrant 要求）
-        vector: vector,
-        payload: {
-          [QDRANT_COLLECTION_CONFIG.POST_ID_FIELD]: Number(item.postId), // 确保是数字类型
-          [QDRANT_COLLECTION_CONFIG.CHUNK_INDEX_FIELD]: Number(item.chunkIndex), // 确保是数字类型
-          [QDRANT_COLLECTION_CONFIG.CHUNK_TEXT_FIELD]: String(item.chunkText),
-          title: String(item.title),
-          [QDRANT_COLLECTION_CONFIG.HIDE_FIELD]: String(item.hide), // 确保是字符串类型
-          created_at: Number(item.createdAt), // 确保是数字类型
-          chunk_id: item.chunkId || String(pointId), // 保存 Chunk ID 用于删除
-        },
+        id: randomUUID(), vector: point.vector,
+        payload: { ...point.payload, generation, title, [QDRANT_COLLECTION_CONFIG.HIDE_FIELD]: hide },
       };
     });
-
-    
-    // 调试：输出第一条数据的示例
-    if (points.length > 0) {
-      void points[0];
-    }
-
-    // 批量插入数据（Qdrant 支持批量操作）
-    // 注意：如果批量太大，可以分批插入
-    const BATCH_SIZE = 100; // 每批最多 100 条
-    let insertedCount = 0;
-
-    for (let i = 0; i < points.length; i += BATCH_SIZE) {
-      const batch = points.slice(i, i + BATCH_SIZE);
-      
-      // 调试：输出要发送的数据格式（仅第一条）
-      if (i === 0 && batch.length > 0) {
-        void batch[0];
-      }
-      
-      try {
-        await client.upsert(COLLECTION_NAME, {
-          wait: true, // 等待操作完成
-          points: batch,
-        });
-        
-        insertedCount += batch.length;
-      } catch (upsertError) {
-        // 如果是第一批失败，输出更详细的信息
-        if (i === 0) {
-          console.error('❌ 第一批数据插入失败，数据内容:');
-          console.error(JSON.stringify(batch, null, 2));
-        }
-        throw upsertError;
-      }
-    }
-
-
-    return insertedCount;
-  } catch (error) {
-    // 输出详细的错误信息
-
-    if (error instanceof Error) {
-    }
-
-    // 尝试提取 Qdrant 返回的详细错误信息
-    try {
-      // 检查是否是 HTTP 错误响应
-      if (error && typeof error === 'object') {
-        const errorObj = error as Record<string, unknown>;
-
-        // 检查是否有 response 属性（Axios 错误格式）
-        if ('response' in errorObj) {
-          const response = errorObj.response as Record<string, unknown>;
-
-          if (response.data) {
-          }
-        }
-
-        // 检查是否有 data 属性（直接错误格式）
-        if ('data' in errorObj && errorObj.data) {
-        }
-
-        // 输出所有可枚举属性
-      }
-    } catch {
-    }
-
-    throw error;
+    if (points.length) await client.upsert(collection, { wait: true, points });
+    count += points.length;
+    const next = page.next_page_offset;
+    if (next != null && typeof next !== 'string' && typeof next !== 'number') throw new Error('无效的切片游标');
+    offset = next ?? undefined;
+  } while (offset !== undefined);
+  if (legacy && count > 0 && (matched.size !== legacy.length || count !== legacy.length)) {
+    // 同一次重建会使用本次租约作为新代次。清理失败必须中止，禁止混入刚复制的残片。
+    await discardGeneration(postId, generation);
+    return 0;
   }
+  return count;
 }
 
-/**
- * 检查文章是否已经向量化
- * 
- * @param postId 文章ID
- * @returns 如果存在向量数据返回 true，否则返回 false
- */
-export async function hasVectorsByPostId(postId: number): Promise<boolean> {
-  const client = await getQdrantClient();
-  const { COLLECTION_NAME, POST_ID_FIELD } = QDRANT_COLLECTION_CONFIG;
-
-  try {
-    // 使用 scroll 查询匹配的数据点（只查询一条即可）
-    const result = await client.scroll(COLLECTION_NAME, {
-      filter: {
-        must: [
-          {
-            key: POST_ID_FIELD,
-            match: {
-              value: postId,
-            },
-          },
-        ],
-      },
-      limit: 1,
-      with_payload: true,
-      with_vector: false,
-    });
-
-    // 如果返回了数据点，说明已存在向量
-    return result.points.length > 0;
-  } catch (error) {
-    console.error(`❌ 检查文章 ${postId} 的向量数据失败:`, error);
-    // 如果查询出错，为了安全起见返回 false，允许重新向量化
-    return false;
-  }
-}
-
-/**
- * 删除文章的所有向量数据
- * 
- * @param postId 文章ID
- * @returns 删除成功的数量
- */
-export async function deleteVectorsByPostId(postId: number): Promise<number> {
-  const client = await getQdrantClient();
-  const { COLLECTION_NAME, POST_ID_FIELD } = QDRANT_COLLECTION_CONFIG;
-
-  try {
-    // 使用 filter 删除匹配的数据点
-    await client.delete(COLLECTION_NAME, {
-      wait: true,
-      filter: {
-        must: [
-          {
-            key: POST_ID_FIELD,
-            match: {
-              value: postId,
-            },
-          },
-        ],
-      },
-    });
-
-
-    // Qdrant 的 delete 操作不返回删除数量，返回 1 表示操作成功
-    return 1;
-  } catch (error) {
-    console.error(`❌ 删除文章 ${postId} 的向量数据失败:`, error);
-    throw error;
-  }
-}
-
-/**
- * 向量相似度搜索（带重试机制）
- *
- * @param queryVector 查询向量
- * @param limit 返回结果数量限制
- * @param filter 过滤条件（可选，Qdrant filter 格式，会与默认的 hide='0' 过滤条件合并）
- * @param maxRetries 最大重试次数，默认 2
- * @returns 搜索结果数组
- *
- * @remarks
- * ⚠️ 安全过滤：默认只搜索公开的文章（hide='0'）
- * - 必须匹配 hide='0'（公开文章）
- * - 排除 hide='1'（隐藏文章）
- * - 排除已删除文章（在应用层通过数据库查询过滤）
- */
 export async function searchSimilarVectors(
   queryVector: number[],
   limit: number = 10,
@@ -337,25 +243,49 @@ export async function searchSimilarVectors(
         await new Promise((resolve) => setTimeout(resolve, delay));
       }
 
-      const searchResult = await client.search(COLLECTION_NAME, {
-        vector: queryVector,
-        limit: limit,
-        filter: combinedFilter,
-        with_payload: true,
-        with_vector: false,
-      });
-
-      // 转换结果格式
-      const results = searchResult.map((hit) => ({
-        postId: Number(hit.payload?.[POST_ID_FIELD]),
-        chunkIndex: Number(hit.payload?.[CHUNK_INDEX_FIELD]),
-        chunkText: String(hit.payload?.[CHUNK_TEXT_FIELD] || ''),
-        title: String(hit.payload?.title || ''),
-        score: hit.score || 0,
-      }));
-
-
-      return results;
+      const db = await getPrisma();
+      const pageSize = Math.max(limit * 2, 32);
+      // Qdrant 返回旧候选后、读取 MySQL 指针前可能刚好换代。最多从首页重查一次；
+      // 每次从空结果、空指针缓存开始，不把两次结果拼在一起，也不无限重试长期残留的旧点。
+      for (let pass = 0; ; pass++) {
+        const results = [];
+        let mismatch = false;
+        const seen = new Set<string | number>();
+        // 同一请求固定每篇文章第一次观察到的代次，过渡期的旧点或半成品不占最终名额。
+        const active = new Map<number, string | null>();
+        for (let offset = 0; results.length < limit; offset += pageSize) {
+          const hits = await client.search(COLLECTION_NAME, {
+            vector: queryVector, limit: pageSize, offset, filter: combinedFilter,
+            with_payload: true, with_vector: false,
+          });
+          const ids = [...new Set(hits.map(hit => Number(hit.payload?.[POST_ID_FIELD]))
+            .filter(id => Number.isSafeInteger(id) && !active.has(id)))];
+          if (ids.length) {
+            const jobs = await db.tbPostIndexJob.findMany({
+              where: { post_id: { in: ids } }, select: { post_id: true, active_generation: true },
+            });
+            for (const id of ids) active.set(id, null);
+            for (const job of jobs) active.set(job.post_id, job.active_generation);
+          }
+          for (const hit of hits) {
+            const postId = Number(hit.payload?.[POST_ID_FIELD]);
+            if (active.get(postId) !== (hit.payload?.generation ?? null)) {
+              mismatch = true;
+              continue;
+            }
+            if (seen.has(hit.id)) continue;
+            seen.add(hit.id);
+            results.push({
+              postId, chunkIndex: Number(hit.payload?.[CHUNK_INDEX_FIELD]),
+              chunkText: String(hit.payload?.[CHUNK_TEXT_FIELD] || ''),
+              title: String(hit.payload?.title || ''), score: hit.score || 0,
+            });
+            if (results.length === limit) break;
+          }
+          if (hits.length < pageSize) break;
+        }
+        if (!mismatch || pass > 0) return results;
+      }
     } catch (error) {
       lastError = error;
       

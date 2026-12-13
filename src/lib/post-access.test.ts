@@ -32,6 +32,7 @@ function matches(row: Where, where: Where): boolean {
 const select = ({ where }: { where: Where }) => posts.filter(row => matches(row, where));
 const updates: unknown[] = [];
 globalThis.prisma = {
+  tbPostIndexJob: {},
   contentTopic: {}, contentDraft: {}, contentDraftSlide: {}, contentAsset: {},
   tbAiTemplate: {}, tbAiTemplateVersion: {}, tbCollectionPost: { findMany: () => [] },
   tbUserRole: { findMany: () => [{ role_id: 1 }] },

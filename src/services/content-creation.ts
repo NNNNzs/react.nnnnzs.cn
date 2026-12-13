@@ -1391,3 +1391,34 @@ export async function generateTopicsFromPost(input: GenerateTopicsFromPostInput)
     skipped,
   };
 }
+
+/** 仅在用户确认后调用。锁定草稿再按 URL 去重，避免重复点击、网络重试或并发确认产生孤立素材。 */
+export async function appendConfirmedImages(
+  id: number,
+  actorId: number,
+  images: Array<{ imageUrl: string; title?: string; group?: string }>,
+  assetUserId?: number,
+) {
+  const prisma = await getPrisma();
+  await prisma.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM content_drafts WHERE id = ${id} FOR UPDATE`;
+    if (!rows.length) throw new ContentDraftAssetValidationError('草稿不存在');
+    const current = await tx.contentDraftAsset.findMany({
+      where: { draft_id: id }, orderBy: { sort_order: 'asc' },
+      select: { asset_id: true, remark: true, asset: { select: { cdn_url: true } } },
+    });
+    const urls = new Set(current.map(item => item.asset.cdn_url));
+    const selections = current.map(({ asset_id, remark }) => ({ asset_id, remark }));
+    for (const image of images) {
+      if (urls.has(image.imageUrl)) continue;
+      urls.add(image.imageUrl);
+      const asset = await tx.contentAsset.create({
+        data: { type: 'image', title: image.title, usage: image.group, cdn_url: image.imageUrl, created_by: actorId },
+        select: { id: true },
+      });
+      selections.push({ asset_id: asset.id, remark: null });
+    }
+    if (selections.length > current.length) await replaceDraftAssetRelations(tx, id, selections, assetUserId);
+  });
+  return getContentDraft(id);
+}

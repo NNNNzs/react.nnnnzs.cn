@@ -1,19 +1,21 @@
+import { guardedTool } from './tool-execution';
+import { agentToolPolicy, type AgentScene } from './tool-policy';
 import type { StructuredTool } from '@langchain/core/tools';
 
 export function assembleAgentTools(
+  scene: AgentScene,
   ...groups: ReadonlyArray<ReadonlyArray<StructuredTool>>
 ): StructuredTool[] {
   const tools = groups.flat();
   const names = new Set<string>();
 
-  for (const currentTool of tools) {
+  return tools.map(currentTool => {
     if (names.has(currentTool.name)) {
       throw new Error(`Agent 工具名称重复：${currentTool.name}`);
     }
     names.add(currentTool.name);
-  }
-
-  return tools;
+    return guardedTool(currentTool, agentToolPolicy(scene, currentTool.name));
+  });
 }
 
 /**

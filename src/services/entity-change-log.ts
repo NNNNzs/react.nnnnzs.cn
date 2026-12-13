@@ -5,6 +5,7 @@
  * 所有日志记录操作都是异步的，不影响主业务流程
  */
 
+import type { Prisma } from '@/generated/prisma-client/client';
 import { prisma } from '@/lib/prisma';
 import {
   EntityType,
@@ -66,7 +67,8 @@ export async function createChangeLogsAsync(
  * @throws 如果数据库操作失败会抛出错误
  */
 export async function createChangeLogs(
-  params: CreateChangeLogsParams
+  params: CreateChangeLogsParams,
+  db: Prisma.TransactionClient = prisma
 ): Promise<void> {
   const { entityId, entityType, changes, userId } = params;
 
@@ -87,7 +89,7 @@ export async function createChangeLogs(
   }));
 
   // 批量插入数据库
-  await prisma.tbEntityChangeLog.createMany({
+  await db.tbEntityChangeLog.createMany({
     data: logs,
     skipDuplicates: false,
   });

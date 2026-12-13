@@ -28,6 +28,7 @@ export function buildCreateTools(params: BuildCreateToolsParams): StructuredTool
   };
 
   return assembleAgentTools(
+    'create',
     [createListPromptsTool, createLoadPromptTemplateTool],
     [
       createGetCurrentDraftTool(context),
