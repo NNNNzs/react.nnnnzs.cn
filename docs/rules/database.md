@@ -110,6 +110,8 @@ pnpm typecheck
 
 项目不使用 `prisma migrate dev` 作为常规结构同步流程。生产环境执行 `db push` 前必须备份数据库。
 
+生产表结构由 GitHub Actions 自动同步：合入 `main` 触发的 Docker Release 在构建镜像后、替换容器前，用 `prisma migrate diff` 比较生产库与 schema，无差异跳过；有差异时先把 `mariadb-dump` 备份传到部署服务器的 `db-backups/` 目录，再执行 `prisma db push`。不使用 `--accept-data-loss`，同步失败（重复数据、destructive change 等）会停在替换容器之前，旧容器继续运行，人工处理后再重新部署。PR 检查不接触生产库；本地手动推生产库仍须先备份。
+
 ## Prisma Client 使用
 
 业务代码统一复用：
@@ -149,7 +151,7 @@ import { prisma } from '@/lib/prisma';
 - [后台任务队列系统](../designs/infra/task-queue.md)
 - [Agent 聊天系统](../designs/chat/rag-chat.md)
 
-最后更新：2026-08-13。
+最后更新：2026-12-13。
 
 `prisma/schema/persona.prisma` 中的 `TbPersonaRun` 和 `TbPersonaVersion` 是旧版会话整理流程留下的历史表，当前博客运行时不再使用。保留 Prisma 模型以避免同步时删除包含历史记录的表；相关旧提示词、场景绑定和 `persona.policy` 配置已从开发库清理。
 

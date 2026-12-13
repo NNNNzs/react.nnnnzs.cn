@@ -9,6 +9,11 @@ on:
     tags:
       - 'v*.*.*'
 
+# 同一 ref 的部署串行执行，避免表结构同步与容器替换互相重叠
+concurrency:
+  group: docker-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   skip-check:
     name: 检查是否跳过构建
@@ -189,6 +194,72 @@ jobs:
           fi
           bytes=$(jq -er '[.layers[].size] | add' <<< "$manifest")
           echo "- Linux amd64 镜像压缩层合计 $bytes 字节" >> "$GITHUB_STEP_SUMMARY"
+
+      # 表结构同步：仅 main 部署时执行，PR 检查（verify.yml）不接触生产库，
+      # tag 部署的 schema 已在合入 main 时同步过。先用 migrate diff 判断
+      # 生产库与 schema 是否有差异，无差异跳过；有差异时先备份到部署
+      # 服务器再 db push。push 失败（重复数据、destructive change 等）会让
+      # workflow 在替换容器前停下，旧容器继续运行。不使用
+      # --accept-data-loss，数据丢失类变更必须人工处理。
+      - name: 设置 pnpm（表结构同步）
+        if: github.ref == 'refs/heads/main'
+        uses: pnpm/action-setup@v4
+
+      - name: 设置 Node.js（表结构同步）
+        if: github.ref == 'refs/heads/main'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 同步数据库表结构（prisma db push）
+        if: github.ref == 'refs/heads/main'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || 22 }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          set +e
+          pnpm exec prisma migrate diff --from-config-datasource --to-schema prisma/schema --exit-code
+          DIFF_RC=$?
+          set -e
+          if [ "$DIFF_RC" -eq 0 ]; then
+            echo "✅ 生产库表结构已与 schema 一致，跳过同步"
+            exit 0
+          elif [ "$DIFF_RC" -ne 2 ]; then
+            echo "❌ migrate diff 执行失败（exit=$DIFF_RC），停止部署" >&2
+            exit 1
+          fi
+          echo "🔨 检测到表结构差异，先备份再同步"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mariadb-client
+          BACKUP_FILE="db-backup-$(date +%Y%m%d%H%M%S)-${GITHUB_SHA::7}.sql.gz"
+          python3 - <<'PY' | gzip > "/tmp/${BACKUP_FILE}"
+          import os, subprocess, sys
+          from urllib.parse import urlparse, unquote
+          u = urlparse(os.environ['DATABASE_URL'])
+          env = {**os.environ, 'MYSQL_PWD': unquote(u.password or '')}
+          cmd = ['mariadb-dump', '--single-transaction', '--routines', '--triggers',
+                 f'--host={u.hostname}', f'--port={u.port or 3306}',
+                 f'--user={unquote(u.username or "")}', u.path.lstrip('/')]
+          sys.exit(subprocess.run(cmd, env=env).returncode)
+          PY
+          test -s "/tmp/${BACKUP_FILE}"
+          install -m 600 /dev/null /tmp/deploy_key
+          printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
+          ssh -i /tmp/deploy_key -p "$DEPLOY_PORT" -o StrictHostKeyChecking=accept-new \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_DIR}/db-backups'"
+          scp -i /tmp/deploy_key -P "$DEPLOY_PORT" -o StrictHostKeyChecking=accept-new \
+            "/tmp/${BACKUP_FILE}" "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_DIR}/db-backups/"
+          rm -f /tmp/deploy_key "/tmp/${BACKUP_FILE}"
+          echo "✅ 备份已保存到部署服务器 db-backups/${BACKUP_FILE}"
+          pnpm exec prisma db push
+          echo "✅ 表结构同步完成"
 
       - name: 服务器部署
         uses: appleboy/ssh-action@v1.0.3
