@@ -85,22 +85,20 @@ docker_pull_with_retry() {
     return 1
 }
 
-# 生产部署只接受本次构建的不可变 digest，不能回退到 latest。
+# 拉取最新镜像
 pull_image() {
-    if [[ ! ${RELEASE_DIGEST:-} =~ ^sha256:[a-f0-9]{64}$ ]]; then
-        print_error "缺少 RELEASE_DIGEST，请由 main 发布流程执行"
-        return 1
-    fi
-    export RELEASE_IMAGE="${IMAGE_NAME}@${RELEASE_DIGEST}"
+    print_info "正在拉取最新镜像..."
     login_registry
-    docker_pull_with_retry "$RELEASE_IMAGE" 3 10
+    # 使用 docker pull 而非 docker-compose pull，确保拿到真正的 latest
+    # docker-compose pull 有时因为缓存认为镜像已是最新，不会实际拉取
+    docker_pull_with_retry "${IMAGE_NAME}:latest" 3 10
 }
 
 # 在切换前给当前镜像保留专用标签，避免清理镜像时丢失回滚目标。
 retain_previous_image() {
     local current next
     current=$(docker inspect --format '{{.Image}}' "$CONTAINER_NAME" 2>/dev/null || true)
-    next=$(docker image inspect --format '{{.Id}}' "$RELEASE_IMAGE")
+    next=$(docker image inspect --format '{{.Id}}' "${IMAGE_NAME}:latest")
     if [ -n "$current" ] && [ "$current" != "$next" ]; then
         docker tag "$current" "${IMAGE_NAME}:previous"
     fi
@@ -109,12 +107,14 @@ retain_previous_image() {
 # 停止旧容器
 stop_old() {
     print_info "停止旧容器..."
-    docker-compose -f $COMPOSE_FILE down
+    docker-compose -f $COMPOSE_FILE down || true
 }
 
 # 启动新容器
 start_new() {
     print_info "启动新容器..."
+    # 添加 --pull always 确保即使 compose 缓存也会尝试拉取（虽然 pull_image 已经做了，双重保险）
+    # 注意：旧版 docker-compose 可能不支持 --pull 参数，这里依赖 pull_image 函数
     docker-compose -f $COMPOSE_FILE up -d
 }
 
@@ -147,18 +147,18 @@ prepare_cdn_manifest() {
         if ! docker run --rm --user 0:0 \
             --entrypoint /bin/sh \
             -v "$(pwd)/${MANIFEST_DIR}:/app/.cdn-purge" \
-            "$RELEASE_IMAGE" \
+            "${IMAGE_NAME}:latest" \
             -c 'chmod 0777 /app/.cdn-purge'; then
             print_warn "⚠️  无法修复 ${MANIFEST_DIR} 权限，跳过本次 CDN 清单生成"
             return 1
         fi
     fi
-    NEW_COMMIT=$(docker image inspect --format='{{ index .Config.Labels "commit" }}' "$RELEASE_IMAGE" 2>/dev/null || echo "")
+    NEW_COMMIT=$(docker image inspect --format='{{ index .Config.Labels "commit" }}' "${IMAGE_NAME}:latest" 2>/dev/null || echo "")
     if [ -z "$NEW_COMMIT" ]; then
         NEW_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
     fi
     OLD_COMMIT=$(docker inspect --format='{{ index .Config.Labels "commit" }}' "$CONTAINER_NAME" 2>/dev/null || echo "")
-    VERSION=$(docker image inspect --format='{{ index .Config.Labels "version" }}' "$RELEASE_IMAGE" 2>/dev/null || echo "")
+    VERSION=$(docker image inspect --format='{{ index .Config.Labels "version" }}' "${IMAGE_NAME}:latest" 2>/dev/null || echo "")
     if [ -z "$VERSION" ]; then
         VERSION=$(git describe --tags --exact-match 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo "unknown")
     fi
@@ -186,7 +186,7 @@ prepare_cdn_manifest() {
         else
             if ! docker run --rm --entrypoint node \
                 -v "$(pwd)/${MANIFEST_DIR}:/app/.cdn-purge" \
-                "$RELEASE_IMAGE" \
+                "${IMAGE_NAME}:latest" \
                 /app/scripts/purge-cdn.mjs \
                 --full-site \
                 --output /app/.cdn-purge/pending.json \
@@ -213,7 +213,7 @@ prepare_cdn_manifest() {
         if ! docker run --rm --entrypoint node \
             -v "$(pwd)/${MANIFEST_DIR}:/app/.cdn-purge" \
             -v "${DIFF_FILE}:/tmp/cdn-changed-files:ro" \
-            "$RELEASE_IMAGE" \
+            "${IMAGE_NAME}:latest" \
             /app/scripts/purge-cdn.mjs \
             --changed-file /tmp/cdn-changed-files \
             --output /app/.cdn-purge/pending.json \
@@ -288,10 +288,10 @@ rollback() {
         return
     fi
     stop_old
-    RELEASE_IMAGE="${IMAGE_NAME}:previous" docker-compose -f "$COMPOSE_FILE" run --rm --no-deps -T \
+    IMAGE_TAG=previous docker-compose -f "$COMPOSE_FILE" run --rm --no-deps -T \
         --entrypoint sh react-nnnnzs-cn -c \
         'if [ -f ./next-cache-handler.cjs ]; then node ./next-cache-handler.cjs --reset-build; fi'
-    RELEASE_IMAGE="${IMAGE_NAME}:previous" start_new
+    IMAGE_TAG=previous start_new
     check_status
     if docker exec "$CONTAINER_NAME" node /app/scripts/purge-cdn.mjs --full-site \
         --output /app/.cdn-purge/pending.json; then
@@ -328,7 +328,6 @@ Docker 快速部署脚本
   $0 rollback        # 回滚到上一个版本
 
 环境变量:
-  RELEASE_DIGEST       生产部署必填，来自构建的 sha256 摘要
   DOCKERHUB_USERNAME   Docker Hub 用户名（可选，用于登录拉取镜像）
   DOCKERHUB_TOKEN      Docker Hub Token（可选，用于登录拉取镜像）
 
@@ -357,7 +356,7 @@ main() {
                 print_warn "⚠️  CDN 清单准备失败，继续部署应用但跳过本次 CDN 刷新"
             fi
             stop_old
-            start_new
+            IMAGE_TAG=latest start_new
             check_status
             if [ "$cdn_manifest_ready" -eq 1 ]; then
                 run_cache_after_deploy --purge

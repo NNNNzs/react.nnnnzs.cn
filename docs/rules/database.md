@@ -110,15 +110,7 @@ pnpm typecheck
 
 项目不使用 `prisma migrate dev` 作为常规结构同步流程。生产环境执行 `db push` 前必须备份数据库。
 
-生产发布统一使用 `main` 和同一把生产锁；标签不触发，其他分支的手动运行不部署。正式切换前，推送只在 Docker Release 摘要中提示等待，**工作流成功不代表已经上线**。PR 检查只使用隔离测试服务。GitHub Actions 不导出生产数据库，不上传备份；备份和恢复由维护者在可信环境完成。
-
-### 首次切换操作清单
-
-1. 先确认 [隔离升级测试](../../tests/integration/upgrade-post-index.ts) 和集成测试通过。本测试专用空库为本机 MySQL 的 `blog_test`，先创建旧结构和有冲突的样本，再验证冲突阻断、完整历史保留、联合唯一、Outbox 建表和重复运行。
-2. 检查部署目录处于干净的 main 分支。`DEPLOY_SCRIPT` 指向仓库 [deploy.sh](../../scripts/deploy/deploy.sh) 或经审查的包装脚本。包装脚本须含独立一行 `# blog-release-contract: digest-v1`，把 `RELEASE_DIGEST` 和 `RELEASE_IMAGE` 原样传给仓库脚本，禁止另拉 latest。预检不执行旧版未知脚本。确认 Vercel 等独立发布通道不会在维护期间提前切换、连接受影响的生产库或与旧读写器混用集合。
-3. 在维护窗口内暂停旧读写和消费者、核对下方重复版本查询，完成同一时间点的数据库与 Qdrant 备份并确认可恢复。使用 Actions → Docker Release → Run workflow，选择 main 并勾选 `confirm_index_cutover`。有冲突时先处理，不勾选。
-4. [定向升级](../../scripts/deploy/upgrade-post-index.ts) 只接受已知旧结构、已升级结构或两步间的中间状态；新增唯一索引时在同一条 ALTER 中替换旧索引，再创建索引任务表。MySQL DDL 隐式提交，失败不得假定自动回滚；核实差异后可重复执行。差异超出本次范围时停止，绝不全局接受数据损失。核验后按构建 digest 部署，校验实际容器镜像和健康状态。
-5. 验收文章保存、索引代次、旧链接、服务健康与回退方案后，再恢复写入，在仓库 Actions Variables 中设置 `POST_INDEX_CUTOVER_COMPLETE=true`。此后普通发布只读比较生产 Schema，有差异即停止；未来其他结构变更须单独审查和迁移。需要暂停后续自动发布时移除该变量。回退按[向量上线与回退](../designs/vector/queue.md)执行，不能直接让旧读写器访问已包含暂存切片的集合。
+生产表结构由 GitHub Actions 自动同步：合入 `main` 触发的 Docker Release 在构建镜像后、替换容器前，用 `prisma migrate diff` 比较生产库与 schema，无差异跳过；有差异时先把 `mariadb-dump` 备份传到部署服务器的 `db-backups/` 目录，再执行 `prisma db push`。不使用 `--accept-data-loss`，同步失败（重复数据、destructive change 等）会停在替换容器之前，旧容器继续运行，人工处理后再重新部署。PR 检查不接触生产库；本地手动推生产库仍须先备份。
 
 ## Prisma Client 使用
 
