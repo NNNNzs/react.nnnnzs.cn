@@ -8,6 +8,11 @@ import { upgradePostIndex, withPriorSchema } from '../../scripts/deploy/upgrade-
 test('存量库升级：重复版本必须停止，查重后可升级、保留数据并重入', async t => {
   const url = new URL(process.env.DATABASE_URL ?? '');
   assert.ok(url.hostname === '127.0.0.1' && url.pathname === '/blog_test' && url.protocol === 'mysql:');
+  // 与生产入口一致，先通过 Prisma CLI 核验结构。新建的 MySQL 8.4 用户
+  // 第一次连接需完成 caching_sha2_password 完整认证，再由应用连接池复用。
+  execFileSync('pnpm', [
+    'exec', 'prisma', 'migrate', 'diff', '--from-empty', '--to-config-datasource', '--exit-code',
+  ], { stdio: 'inherit' });
   t.after(() => prisma.$disconnect());
   const tables = await prisma.$queryRaw<unknown[]>`
     SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() LIMIT 1
