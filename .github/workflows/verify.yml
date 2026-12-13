@@ -64,6 +64,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec prisma generate
-      - run: pnpm exec prisma db push
+      - name: 旧库含数据升级、冲突阻断和幂等复跑
+        run: node --import tsx --test tests/integration/upgrade-post-index.ts
       - run: curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:6333/readyz
       - run: pnpm test:post-integration

@@ -7,7 +7,7 @@ version: "3.8"
 services:
   react-nnnnzs-cn:
     # 使用 Docker Hub 上的镜像
-    image: nnnnzs/react-nnnnzs-cn:${IMAGE_TAG:-latest}
+    image: "${RELEASE_IMAGE:-nnnnzs/react-nnnnzs-cn:latest}"
     container_name: react-nnnnzs-cn-prod
     restart: unless-stopped
     stop_grace_period: 30s
