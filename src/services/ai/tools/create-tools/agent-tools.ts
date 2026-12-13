@@ -1,7 +1,7 @@
+import { proposedImagesSchema } from '@/lib/content-draft-assets';
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 import {
-  createContentAsset,
   getContentDraft,
   type DraftAssetItem,
 } from '@/services/content-creation';
@@ -71,22 +71,6 @@ export function createEmitDraftPatchTool(context: EmitDraftPatchToolContext) {
       try {
         const patch: DraftPatch = { ...rawPatch };
 
-        if (patch.addImages && patch.addImages.length > 0) {
-          patch.addImages = await Promise.all(
-            patch.addImages.map(async (image) => {
-              if (image.assetId || !image.imageUrl) return image;
-              const asset = await createContentAsset({
-                type: 'image',
-                title: image.title ?? null,
-                usage: image.group ?? null,
-                cdn_url: image.imageUrl,
-                created_by: context.actorUserId,
-              });
-              return { ...image, assetId: asset.id };
-            }),
-          );
-        }
-
         context.emitPatch(patch);
         const fields = Object.keys(patch).filter((key) => key !== 'addImages');
         const imageCount = patch.addImages?.length ?? 0;
@@ -111,14 +95,7 @@ export function createEmitDraftPatchTool(context: EmitDraftPatchToolContext) {
           .enum(['DRAFT', 'ASSET_PENDING', 'READY', 'PUBLISHED', 'ARCHIVED'])
           .optional()
           .describe('草稿状态'),
-        addImages: z
-          .array(z.object({
-            imageUrl: z.string().describe('图片 CDN URL'),
-            title: z.string().optional().describe('图片备注或标题'),
-            group: z.string().optional().describe('分组名，如 cover'),
-          }))
-          .optional()
-          .describe('要追加到草稿的图片'),
+        addImages: proposedImagesSchema.optional().describe('建议追加的 HTTPS 图片，确认后才创建素材'),
         slides: z.array(z.object({
           title: z.string().optional().describe('图卡标题'),
           bullets: z.array(z.string()).optional().describe('图卡要点'),

@@ -285,7 +285,7 @@ function buildDraftPatchDiff(params: {
       [
         ...selectedImages.map((image) => `${image.sort_order}. ${image.title || image.image_url}`),
         ...patch.addImages.map((image, index) => (
-          `新增 ${index + 1}. ${image.title || image.imageUrl}${image.assetId ? ` (#${image.assetId})` : ""}`
+          `新增 ${index + 1}. ${[image.title, image.imageUrl].filter(Boolean).join(" ")}${image.assetId ? ` (#${image.assetId})` : ""}`
         )),
       ],
     ));
@@ -463,36 +463,20 @@ export function CreateDraftEditor() {
 
   const applyAgentPatch = useCallback(
     async (patch: DraftPatch) => {
+      if (patch.addImages?.length) {
+        const result = await requestApi<DraftRecord>(`/api/create/drafts/${draftId}/images`, {
+          method: "POST",
+          body: JSON.stringify({ images: patch.addImages.map(({ imageUrl, title, group }) => ({ imageUrl, title, group })) }),
+        });
+        setDraft(result);
+        message.success("图片素材已保存到草稿，重复地址已跳过");
+      }
+
       if (patch.title !== undefined) setTitle(patch.title);
       if (patch.hook !== undefined) setHook(patch.hook);
       if (patch.body !== undefined) setBody(patch.body);
       if (patch.tags !== undefined) setTags(patch.tags);
       if (patch.status !== undefined) setStatus(patch.status);
-
-      if (patch.addImages?.length) {
-        const nextAssetIds = patch.addImages
-          .map((image) => image.assetId)
-          .filter((assetId): assetId is number => typeof assetId === "number");
-        if (nextAssetIds.length > 0) {
-          const existingIds = new Set(selectedImages.map((image) => image.asset_id));
-          const result = await requestApi<DraftRecord>(`/api/create/drafts/${draftId}`, {
-            method: "PATCH",
-            body: JSON.stringify({
-              assets: [
-                ...selectedImages.map((image) => ({
-                  asset_id: image.asset_id,
-                  remark: image.remark,
-                })),
-                ...nextAssetIds
-                  .filter((assetId) => !existingIds.has(assetId))
-                  .map((asset_id) => ({ asset_id })),
-              ],
-            }),
-          });
-          setDraft(result);
-        }
-        message.success(`AI 已追加 ${patch.addImages.length} 张图片`);
-      }
 
       if (patch.slides?.length) {
         const result = await requestApi<DraftRecord>(`/api/create/drafts/${draftId}/slides`, {
@@ -503,7 +487,7 @@ export function CreateDraftEditor() {
         message.success(`AI 已保存 ${patch.slides.length} 张图卡计划`);
       }
     },
-    [draftId, selectedImages],
+    [draftId],
   );
 
   /**
@@ -524,6 +508,8 @@ export function CreateDraftEditor() {
       setPatchOpen(false);
       setPendingPatch(null);
       message.success("AI 建议已应用到表单，请确认后保存");
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "应用建议失败");
     } finally {
       setPatchApplying(false);
     }
@@ -1093,7 +1079,7 @@ export function CreateDraftEditor() {
         open={patchOpen}
         onCancel={() => setPatchOpen(false)}
         onOk={handleApplyPendingPatch}
-        okText="应用到表单"
+        okText={pendingPatch?.addImages?.length ? "保存图片并应用建议" : "应用到表单"}
         cancelText="先不应用"
         confirmLoading={patchApplying}
         width="88vw"

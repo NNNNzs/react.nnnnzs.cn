@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { QdrantClient } from '@qdrant/js-client-rest';
+import { appendConfirmedImages } from '@/services/content-creation';
+import { createEmitDraftPatchTool } from '@/services/ai/tools/create-tools/agent-tools';
 import { getPostVersion } from '@/services/post-version';
 import { prisma } from '@/lib/prisma';
 import { editArticle, createArticle, rollbackArticle, deleteArticle, restoreArticle } from '@/modules/post';
@@ -43,6 +45,21 @@ test('真实数据库事务、并发版本、索引可见性与租约恢复', as
   });
   const tag = name.slice(0, 12);
   const user = await prisma.tbUser.create({ data: { account: tag, nickname: tag } });
+  const draft = await prisma.contentDraft.create({ data: { title: tag, created_by: user.id } });
+  const image = { imageUrl: 'https://example.org/' + tag };
+  const count = () => prisma.contentAsset.count({ where: { created_by: user.id } });
+  let emitted = false;
+  const proposal = createEmitDraftPatchTool({
+    draftId: draft.id, actorUserId: user.id, emitPatch: () => { emitted = true; },
+  });
+  await proposal.invoke({ addImages: [image] });
+  assert.equal(emitted, true);
+  assert.equal(await count(), 0, '丢弃提案后不应留下素材');
+  await Promise.all([1, 2].map(() => appendConfirmedImages(draft.id, user.id, [image, image], user.id)));
+  assert.equal(await count(), 1);
+  assert.equal(await prisma.contentDraftAsset.count({ where: { draft_id: draft.id } }), 1);
+  await assert.rejects(appendConfirmedImages(draft.id, user.id, [{ imageUrl: image.imageUrl + '2' }], -1), /无权访问/);
+  assert.equal(await count(), 1, '关联失败应撤销素材创建');
   const actor = { ...user, permissions: ['post:create', 'post:edit', 'post:delete', 'post:restore'], roles: [],
     dataScopes: { 'post:edit': 'self', 'post:delete': 'self', 'post:restore': 'self' } };
   const group = await prisma.tbCollection.create({ data: { title: tag, slug: tag } });
