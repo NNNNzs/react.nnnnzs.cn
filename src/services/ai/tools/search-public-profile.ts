@@ -31,10 +31,10 @@ function apiUrl(baseUrl: string, path: string): URL {
   return new URL(path, baseUrl);
 }
 
-async function requestJson(url: URL, apiKey: string) {
+async function requestJson(url: URL, apiKey: string, signal?: AbortSignal) {
   const response = await fetch(url, {
     headers: { 'X-API-Key': apiKey },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(signal ? [signal] : [])]),
     cache: 'no-store',
   });
 
@@ -63,10 +63,10 @@ function unwrapText(payload: Record<string, unknown>): string {
   return JSON.stringify(value);
 }
 
-async function readResource(uri: string, baseUrl: string, apiKey: string): Promise<string> {
+async function readResource(uri: string, baseUrl: string, apiKey: string, signal?: AbortSignal): Promise<string> {
   const url = apiUrl(baseUrl, 'api/v1/content/read');
   url.searchParams.set('uri', uri);
-  const payload = await requestJson(url, apiKey);
+  const payload = await requestJson(url, apiKey, signal);
   return unwrapText(payload);
 }
 
@@ -88,20 +88,20 @@ function parseManifest(content: string): PersonaManifest {
 }
 
 export const searchPublicProfileTool = tool(
-  async ({ query }) => {
+  async ({ query }, runtime) => {
     const config = getConfig();
     if (!config) {
       return JSON.stringify({ success: false, error: 'OpenViking 公开资料检索尚未配置。' });
     }
 
     try {
-      const manifestContent = await readResource(CURRENT_URI, config.baseUrl, config.apiKey);
+      const manifestContent = await readResource(CURRENT_URI, config.baseUrl, config.apiKey, runtime?.signal);
       const manifest = parseManifest(manifestContent);
       if (!isPublishedProfileUri(manifest.profile)) {
         throw new Error('OpenViking 公开资料清单未指向允许的 profile 文件。');
       }
 
-      const profileContent = await readResource(manifest.profile, config.baseUrl, config.apiKey);
+      const profileContent = await readResource(manifest.profile, config.baseUrl, config.apiKey, runtime?.signal);
       if (!profileContent) {
         return JSON.stringify({ success: true, query, results: [] });
       }
