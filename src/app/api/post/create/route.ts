@@ -46,6 +46,7 @@ const createPostSchema = z.object({
   slug: z.string().trim().refine((slug) => !slug || isPostSlug(slug), POST_SLUG_ERROR).optional(),
   content: z.string().min(1, '内容不能为空'),
   category: z.string().optional().nullable(),
+  collections: z.string().optional(),
   tags: z.union([
     z.array(z.string()),
     z.string(),
@@ -84,7 +85,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await createArticle(user, validationResult.data);
+    const { collections, ...data } = validationResult.data;
+    const result = await createArticle(user, data, collections);
     return NextResponse.json(successResponse(result, '创建成功'));
   } catch (error) {
     if (error instanceof PostSlugError) {

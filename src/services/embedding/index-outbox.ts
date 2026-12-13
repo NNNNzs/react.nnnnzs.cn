@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@/generated/prisma-client/client';
 import { getPrisma } from '@/lib/prisma';
 import type { EmbedAction } from './post-impact';
+import { LEASE_MS, MAX_ATTEMPTS, LostIndexLease, runWithIndexLease } from './index-lease';
 
 type Action = EmbedAction | 'delete';
 
@@ -33,7 +34,7 @@ async function claim(postId: number) {
     const lease = randomUUID();
     const claimed = await tx.tbPostIndexJob.updateMany({
       where: { post_id: postId, state: { in: ['pending', 'processing'] }, available_at: { lte: new Date() } },
-      data: { lease, state: 'processing', attempts: { increment: 1 }, available_at: new Date(Date.now() + 300_000) },
+      data: { lease, state: 'processing', attempts: { increment: 1 }, available_at: new Date(Date.now() + LEASE_MS) },
     });
     if (!claimed.count) return null;
     const job = await tx.tbPostIndexJob.findUniqueOrThrow({ where: { post_id: postId } });
@@ -47,18 +48,31 @@ async function claim(postId: number) {
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claim>>>;
 export type IndexWriter = {
-  stage: (work: Claim) => Promise<number>;
+  stage: (work: Claim, signal?: AbortSignal) => Promise<number>;
   discard: (id: number, generation: string | null) => Promise<unknown>;
 };
 
+async function renewLease({ job, lease }: Claim) {
+  const db = await getPrisma();
+  const now = new Date();
+  const renewed = await db.tbPostIndexJob.updateMany({
+    where: { post_id: job.post_id, lease, state: 'processing', available_at: { gt: now } },
+    data: { available_at: new Date(now.getTime() + LEASE_MS) },
+  });
+  return renewed.count === 1;
+}
+
 async function finish({ job, lease }: Claim, failure?: { message: string }) {
   const db = await getPrisma();
-  const retry = !!failure && job.attempts < 3;
+  const retry = !!failure && job.attempts < MAX_ATTEMPTS;
   const state = failure ? (retry ? 'pending' : 'failed') : 'completed';
   return db.$transaction(async tx => {
     await lockPost(tx, job.post_id);
     const result = await tx.tbPostIndexJob.updateMany({
-      where: { post_id: job.post_id, lease, state: 'processing' },
+      where: {
+        post_id: job.post_id, lease, state: 'processing',
+        ...(!failure ? { available_at: { gt: new Date() } } : {}),
+      },
       data: {
         state, lease: null, available_at: new Date(Date.now() + (retry ? 5000 * job.attempts : 0)),
         ...(!failure ? { active_generation: lease } : {}),
@@ -81,10 +95,14 @@ export async function processIndexJob(postId: number, writer: IndexWriter) {
     .catch(() => console.warn('向量代次清理失败，需核查', postId, generation));
   let count: number;
   try {
-    count = work.post.is_delete || !work.post.content.trim() ? 0 : await writer.stage(work);
+    // 崩溃或租约被抢占时没有失败回调，仍要限制同一意图的实际执行总次数。
+    if (work.job.attempts > MAX_ATTEMPTS) throw new Error('文章索引任务超过最大执行次数');
+    count = work.post.is_delete || !work.post.content.trim() ? 0
+      : await runWithIndexLease(() => renewLease(work), signal => writer.stage(work, signal));
   } catch (error) {
-    await clean(work.lease);
     await finish(work, { message: (error instanceof Error ? error.message : '向量写入失败').slice(0, 500) });
+    await clean(work.lease);
+    if (error instanceof LostIndexLease) return null;
     throw error;
   }
   const published = await finish(work);

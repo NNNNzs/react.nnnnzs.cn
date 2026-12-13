@@ -14,16 +14,16 @@ export enum EmbedStatus {
 
 export const indexWriter: IndexWriter = {
   discard: discardGeneration,
-  async stage({ job, lease, post }) {
+  async stage({ job, lease, post }, signal) {
     const postId = job.post_id;
     const title = post.title ?? '';
     const hide = post.hide ?? '0';
     let count = 0;
     await syncEmbedding(job.action === 'metadata' ? 'metadata' : 'rebuild', async () => {
-      count = await stageMetadata(postId, job.active_generation, lease, title, hide);
+      count = await stageMetadata(postId, job.active_generation, lease, title, hide, post.content, signal);
       return count > 0;
     }, async () => {
-      count = (await simpleEmbedPost({ postId, title, content: post.content, hide }, lease)).insertedCount;
+      count = (await simpleEmbedPost({ postId, title, content: post.content, hide }, lease, signal)).insertedCount;
     });
     return count;
   },

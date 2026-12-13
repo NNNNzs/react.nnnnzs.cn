@@ -9,7 +9,7 @@ import { prisma } from '@/lib/prisma';
 import { editArticle, createArticle, rollbackArticle, deleteArticle, restoreArticle } from '@/modules/post';
 import { dueIndexJobs, processIndexJob, type IndexWriter } from '@/services/embedding/index-outbox';
 import { embeddingQueue, indexWriter } from '@/services/embedding/embedding-queue';
-import { insertVectors, searchSimilarVectors } from '@/services/embedding/vector-store';
+import { insertVectors, searchSimilarVectors, stageMetadata } from '@/services/embedding/vector-store';
 import { QDRANT_COLLECTION_CONFIG } from '@/lib/qdrant';
 
 const url = new URL(process.env.DATABASE_URL ?? '');
@@ -72,7 +72,24 @@ test('真实数据库事务、并发版本、索引可见性与租约恢复', as
     id: 1, vector: embedding, payload: { post_id: id, chunk_text: '历史数据', hide: '0' },
   }] });
   assert.equal((await search())[0].chunkText, '历史数据');
-  assert.equal(await processIndexJob(id, writer), 105);
+  const fallback = randomUUID();
+  assert.equal(await stageMetadata(id, null, fallback, tag, '0', '## A\n第一段\n## B\n第二段'), 0);
+  assert.equal((await q.count(name, { exact: true })).count, 1, '残缺历史切片不能进入新的暂存代次');
+
+  // 先拿到旧代候选，读数据库指针前再发布新代。即使旧代只有一个切片也必须重新取第一页。
+  const rawSearch = q.search.bind(q);
+  let calls = 0;
+  const switchGeneration = t.mock.method(q, 'search', async (...args: Parameters<typeof rawSearch>) => {
+    const hits = await rawSearch(...args);
+    if (++calls === 1) assert.equal(await processIndexJob(id, writer), 105);
+    return hits;
+  });
+  try {
+    assert.deepEqual((await search()).map(hit => hit.chunkText), ['v1', 'v1', 'v1']);
+    assert.equal(calls, 2);
+  } finally {
+    switchGeneration.mock.restore();
+  }
   assert.equal((await q.count(name, { exact: true })).count, 105);
   assert.equal((await search())[0].chunkText, 'v1');
   await assert.rejects(editArticle(actor, id, { content: 'rollback' }, { add: tag + ',2147483647' }));
@@ -134,5 +151,13 @@ test('真实数据库事务、并发版本、索引可见性与租约恢复', as
   assert.deepEqual(await search(), []);
   await restoreArticle(actor, id);
   assert.equal(await processIndexJob(id, writer), 105);
+  assert.equal((await search())[0].chunkText, 'v1');
+
+  // 连续崩溃耗尽预算，后续扫描只收尾，不能让另一个实例第 4 次调用模型。
+  await prisma.tbPostIndexJob.update({
+    where: { post_id: id }, data: { state: 'processing', attempts: 3, available_at: new Date(0) },
+  });
+  await assert.rejects(processIndexJob(id, { ...writer, async stage() { assert.fail('不得再次调用模型'); } }), /最大执行次数/);
+  assert.equal((await job()).state, 'failed');
   assert.equal((await search())[0].chunkText, 'v1');
 });

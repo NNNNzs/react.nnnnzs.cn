@@ -14,8 +14,8 @@ type Editable = {
 };
 
 export function normalizeTags(tags: Editable['tags'] | undefined) {
-  if (Array.isArray(tags)) return tags.filter(Boolean).join(',') || null;
-  return tags?.trim() || null;
+  const csv = Array.isArray(tags) ? tags.join(',') : tags;
+  return csv?.split(',').map(tag => tag.trim()).filter(Boolean).join(',') || null;
 }
 
 /** 只接受可编辑字段。隐藏会撤销收录许可，重新公开时需显式选择收录。 */
