@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { getPrisma } from '@/lib/prisma';
+import { splitMarkdownIntoChunks } from './text-splitter';
 import { getQdrantClient, QDRANT_COLLECTION_CONFIG } from '@/lib/qdrant';
 
 /**
@@ -35,7 +36,7 @@ export interface VectorDataItem {
  * @param items 向量数据项数组
  * @returns 插入成功的数量
  */
-export async function insertVectors(items: VectorDataItem[], generation: string): Promise<number> {
+export async function insertVectors(items: VectorDataItem[], generation: string, signal?: AbortSignal): Promise<number> {
   if (!items || items.length === 0) {
     return 0;
   }
@@ -111,6 +112,7 @@ export async function insertVectors(items: VectorDataItem[], generation: string)
   });
 
   for (let i = 0; i < points.length; i += 100) {
+    signal?.throwIfAborted();
     await client.upsert(COLLECTION_NAME, { wait: true, points: points.slice(i, i + 100) });
   }
   return points.length;
@@ -131,16 +133,29 @@ export async function discardGeneration(postId: number, generation: string | nul
 }
 
 /** 复用已发布向量，无需调用模型。复制到新代次，避免迟到的元数据任务覆盖当前数据。 */
-export async function stageMetadata(postId: number, previous: string | null, generation: string, title: string, hide: string) {
+export async function stageMetadata(
+  postId: number, previous: string | null, generation: string, title: string, hide: string,
+  content: string, signal?: AbortSignal,
+) {
   const client = await getQdrantClient();
   const collection = QDRANT_COLLECTION_CONFIG.COLLECTION_NAME;
   let offset: string | number | undefined;
   let count = 0;
+  // 旧数据没有发布指针。核对所有切片后才能复用，不能把分批失败留下的残片当成完整正文。
+  const legacy = previous === null ? splitMarkdownIntoChunks(content) : null;
+  const matched = new Set<number>();
   do {
+    signal?.throwIfAborted();
     const page = await client.scroll(collection, {
       filter: generationFilter(postId, previous), offset, limit: 100, with_payload: true, with_vector: true,
     });
+    signal?.throwIfAborted();
     const points = page.points.map(point => {
+      if (legacy) {
+        const index = point.payload?.[QDRANT_COLLECTION_CONFIG.CHUNK_INDEX_FIELD];
+        if (typeof index === 'number' && legacy[index]
+          && point.payload?.[QDRANT_COLLECTION_CONFIG.CHUNK_TEXT_FIELD] === legacy[index].text) matched.add(index);
+      }
       if (!Array.isArray(point.vector)) throw new Error('文章切片缺少向量');
       return {
         id: randomUUID(), vector: point.vector,
@@ -153,6 +168,11 @@ export async function stageMetadata(postId: number, previous: string | null, gen
     if (next != null && typeof next !== 'string' && typeof next !== 'number') throw new Error('无效的切片游标');
     offset = next ?? undefined;
   } while (offset !== undefined);
+  if (legacy && count > 0 && (matched.size !== legacy.length || count !== legacy.length)) {
+    // 同一次重建会使用本次租约作为新代次。清理失败必须中止，禁止混入刚复制的残片。
+    await discardGeneration(postId, generation);
+    return 0;
+  }
   return count;
 }
 
@@ -225,36 +245,47 @@ export async function searchSimilarVectors(
 
       const db = await getPrisma();
       const pageSize = Math.max(limit * 2, 32);
-      const results = [];
-      // 同一请求固定每篇文章第一次观察到的代次，过渡期的旧点或半成品不占最终名额。
-      const active = new Map<number, string | null>();
-      for (let offset = 0; results.length < limit; offset += pageSize) {
-        const hits = await client.search(COLLECTION_NAME, {
-          vector: queryVector, limit: pageSize, offset, filter: combinedFilter,
-          with_payload: true, with_vector: false,
-        });
-        const ids = [...new Set(hits.map(hit => Number(hit.payload?.[POST_ID_FIELD]))
-          .filter(id => Number.isSafeInteger(id) && !active.has(id)))];
-        if (ids.length) {
-          const jobs = await db.tbPostIndexJob.findMany({
-            where: { post_id: { in: ids } }, select: { post_id: true, active_generation: true },
+      // Qdrant 返回旧候选后、读取 MySQL 指针前可能刚好换代。最多从首页重查一次；
+      // 每次从空结果、空指针缓存开始，不把两次结果拼在一起，也不无限重试长期残留的旧点。
+      for (let pass = 0; ; pass++) {
+        const results = [];
+        let mismatch = false;
+        const seen = new Set<string | number>();
+        // 同一请求固定每篇文章第一次观察到的代次，过渡期的旧点或半成品不占最终名额。
+        const active = new Map<number, string | null>();
+        for (let offset = 0; results.length < limit; offset += pageSize) {
+          const hits = await client.search(COLLECTION_NAME, {
+            vector: queryVector, limit: pageSize, offset, filter: combinedFilter,
+            with_payload: true, with_vector: false,
           });
-          for (const id of ids) active.set(id, null);
-          for (const job of jobs) active.set(job.post_id, job.active_generation);
+          const ids = [...new Set(hits.map(hit => Number(hit.payload?.[POST_ID_FIELD]))
+            .filter(id => Number.isSafeInteger(id) && !active.has(id)))];
+          if (ids.length) {
+            const jobs = await db.tbPostIndexJob.findMany({
+              where: { post_id: { in: ids } }, select: { post_id: true, active_generation: true },
+            });
+            for (const id of ids) active.set(id, null);
+            for (const job of jobs) active.set(job.post_id, job.active_generation);
+          }
+          for (const hit of hits) {
+            const postId = Number(hit.payload?.[POST_ID_FIELD]);
+            if (active.get(postId) !== (hit.payload?.generation ?? null)) {
+              mismatch = true;
+              continue;
+            }
+            if (seen.has(hit.id)) continue;
+            seen.add(hit.id);
+            results.push({
+              postId, chunkIndex: Number(hit.payload?.[CHUNK_INDEX_FIELD]),
+              chunkText: String(hit.payload?.[CHUNK_TEXT_FIELD] || ''),
+              title: String(hit.payload?.title || ''), score: hit.score || 0,
+            });
+            if (results.length === limit) break;
+          }
+          if (hits.length < pageSize) break;
         }
-        for (const hit of hits) {
-          const postId = Number(hit.payload?.[POST_ID_FIELD]);
-          if (active.get(postId) !== (hit.payload?.generation ?? null)) continue;
-          results.push({
-            postId, chunkIndex: Number(hit.payload?.[CHUNK_INDEX_FIELD]),
-            chunkText: String(hit.payload?.[CHUNK_TEXT_FIELD] || ''),
-            title: String(hit.payload?.title || ''), score: hit.score || 0,
-          });
-          if (results.length === limit) break;
-        }
-        if (hits.length < pageSize) break;
+        if (!mismatch || pass > 0) return results;
       }
-      return results;
     } catch (error) {
       lastError = error;
       

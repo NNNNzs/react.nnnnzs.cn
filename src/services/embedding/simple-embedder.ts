@@ -32,6 +32,7 @@ export interface SimpleEmbedResult {
 export async function simpleEmbedPost(
   params: SimpleEmbedParams,
   generation: string,
+  signal?: AbortSignal,
 ): Promise<SimpleEmbedResult> {
   const { postId, title, content, hide = '0' } = params;
 
@@ -44,11 +45,7 @@ export async function simpleEmbedPost(
     console.log(`🔄 开始向量化文章 ${postId}...`);
 
     // 2. 文本切片（使用修复后的 text-splitter）
-    const chunks = splitMarkdownIntoChunks(content, {
-      chunkSize: 500,
-      chunkOverlap: 100,
-      minChunkSize: 100,
-    });
+    const chunks = splitMarkdownIntoChunks(content);
 
     if (chunks.length === 0) {
       console.warn(`⚠️ 文章 ${postId} 切片后为空`);
@@ -59,7 +56,8 @@ export async function simpleEmbedPost(
 
     // 3. 批量生成向量
     const texts = chunks.map((c) => c.text);
-    const embeddings = await embedTexts(texts);
+    const embeddings = await embedTexts(texts, 50, signal);
+    signal?.throwIfAborted();
 
     if (embeddings.length !== chunks.length) throw new Error('嵌入数量与切片数量不符');
 
@@ -75,7 +73,7 @@ export async function simpleEmbedPost(
     }));
 
     // 5. 插入向量
-    const insertedCount = await insertVectors(vectorItems, generation);
+    const insertedCount = await insertVectors(vectorItems, generation, signal);
 
     console.log(`✅ 文章 ${postId} 向量化成功: ${insertedCount} 个向量`);
 
