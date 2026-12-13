@@ -82,9 +82,11 @@ const updatePostSchema = z.object({
   content: z.string().min(1, '内容不能为空').optional(),
   category: z.string().optional().nullable(),
   tags: z.union([
-    z.array(z.string()),
+    z.array(z.string()).transform(tags => tags.join(',')),
     z.string(),
   ]).optional().nullable(),
+  add_to_collections: z.string().optional(),
+  remove_from_collections: z.string().optional(),
   description: z.string().max(500, '描述不能超过500个字符').optional().nullable(),
   cover: z.string().optional().nullable(),
   layout: z.string().optional().nullable(),
@@ -178,11 +180,11 @@ async function handleEdit(
       );
     }
 
-    const input = validationResult.data;
-    const tags = Array.isArray(input.tags) ? input.tags.filter(Boolean).join(',') || null : input.tags;
-    const data = { ...input, tags };
-    if (tags === undefined) delete data.tags;
-    const result = await editArticle(user, postId, data);
+    const { add_to_collections, remove_from_collections, ...data } = validationResult.data;
+    const result = await editArticle(user, postId, data, {
+      add: add_to_collections,
+      remove: remove_from_collections,
+    });
     return NextResponse.json(successResponse(result));
   } catch (error) {
     if (error instanceof EditArticleError) {
