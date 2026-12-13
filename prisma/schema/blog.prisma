@@ -61,7 +61,7 @@ model TbPostVersion {
 
   post TbPost @relation(fields: [post_id], references: [id])
 
-  @@index([post_id, version])
+  @@unique([post_id, version])
   @@map("tb_post_version")
 }
 

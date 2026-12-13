@@ -16,10 +16,11 @@ import type { Prisma, TbPostVersion } from '@/generated/prisma-client/client';
 export async function createPostVersion(
   postId: number,
   content: string,
-  createdBy?: number,
-  tx?: Prisma.TransactionClient,
+  createdBy: number | undefined,
+  tx: Prisma.TransactionClient,
 ): Promise<TbPostVersion> {
-  const prisma = tx ?? await getPrisma();
+  // 调用者须在同一事务中新建文章或先锁定文章行。
+  const prisma = tx;
 
   // 获取当前最大版本号
   const maxVersion = await prisma.tbPostVersion.findFirst({
@@ -85,14 +86,9 @@ export async function getPostVersion(
 ): Promise<TbPostVersion | null> {
   const prisma = await getPrisma();
 
-  const versionRecord = await prisma.tbPostVersion.findFirst({
-    where: {
-      post_id: postId,
-      version: version,
-    },
+  return prisma.tbPostVersion.findUnique({
+    where: { post_id_version: { post_id: postId, version } },
   });
-
-  return versionRecord;
 }
 
 /**

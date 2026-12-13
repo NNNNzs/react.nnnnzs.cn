@@ -155,4 +155,17 @@ import { prisma } from '@/lib/prisma';
 
 ### 文章索引任务
 
-TbPostIndexJob 使用 post_id 主键合并任务，按 state 与 available_at 扫描。写入顺序为文章行、版本或关联、索引任务。版本分配前锁定文章行；数据库原有普通版本索引仍保留，外部写入不得绕过此锁。详见[发布、验证和回退](../designs/vector/queue.md)。
+TbPostIndexJob 使用 post_id 主键合并任务，按 state 与 available_at 扫描。写入顺序为文章行、版本或关联、索引任务。版本分配前锁定文章行，TbPostVersion 通过 (post_id, version) 联合唯一约束拦截绕过应用锁的重复写入。详见[发布、验证和回退](../designs/vector/queue.md)。
+
+### 已有文章版本表的升级检查
+
+暂停写入并备份后，在目标库执行只读检查。空结果表示当前没有重复版本。
+
+```sql
+SELECT post_id, version, COUNT(*) AS copies
+FROM tb_post_version
+GROUP BY post_id, version
+HAVING COUNT(*) > 1;
+```
+
+如有结果，停止同步并按记录 ID、时间、内容和引用核对冲突，保留完整历史，不自动覆盖或删除。复查通过后检查 Prisma 差异，确认仅包含预期变更再同步。不要自动接受数据丢失提示。用 `SHOW INDEX FROM tb_post_version` 核对唯一索引的字段顺序及 Non_unique = 0。应用回退时可保留该约束。

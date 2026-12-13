@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { QdrantClient } from '@qdrant/js-client-rest';
+import { getPostVersion } from '@/services/post-version';
 import { prisma } from '@/lib/prisma';
 import { editArticle, createArticle, rollbackArticle, deleteArticle, restoreArticle } from '@/modules/post';
 import { dueIndexJobs, processIndexJob, type IndexWriter } from '@/services/embedding/index-outbox';
@@ -73,6 +74,11 @@ test('真实数据库事务、并发版本、索引可见性与租约恢复', as
   await Promise.all(['v2', 'v3'].map(content => editArticle(actor, id, { content })));
   const versions = () => prisma.tbPostVersion.findMany({ where: { post_id: id }, orderBy: { version: 'asc' } });
   assert.deepEqual((await versions()).map(v => v.version), [1, 2, 3]);
+  // 绕过应用层的行锁，确认数据库本身拒绝重复版本。
+  await assert.rejects(prisma.tbPostVersion.create({
+    data: { post_id: id, version: 1, content: '重复版本' },
+  }), { code: 'P2002' });
+  assert.equal((await getPostVersion(id, 1))?.content, 'v1');
   await assert.rejects(processIndexJob(id, { ...writer, async stage(work) {
     assert.equal(await processIndexJob(id, writer), null);
     const upsert = q.upsert.bind(q);
