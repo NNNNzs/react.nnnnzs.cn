@@ -31,8 +31,6 @@
     "prisma:migrate:personal-settings": "tsx prisma/migrate-personal-settings.ts",
     "prisma:migrate:content-draft-assets": "tsx prisma/migrate-content-draft-assets.ts",
     "prisma:backfill-user-roles": "tsx prisma/backfill-required-user-roles.ts",
-    "persona:sync-mcp": "node --import tsx scripts/db/sync-persona-mcp.ts",
-    "persona:install-permission": "node --import tsx scripts/db/install-persona-approval-permission.ts",
     "sync:api-registry": "tsx scripts/db/sync-api-registry.ts",
     "qdrant:init": "tsx scripts/db/init-qdrant.ts",
     "codex:sync-claude": "node .codex/hooks/sync-claude-to-codex.mjs",

@@ -8,7 +8,7 @@
 
 import fg from 'fast-glob';
 import * as path from 'path';
-import { syncMcpOnlyEntries } from './sync-mcp-only';
+import { RETIRED_PERSONA_API_CODES, syncMcpOnlyEntries } from './sync-mcp-only';
 
 // PrismaClient
 let prisma: any = null;
@@ -183,7 +183,7 @@ async function main() {
     .filter(entry => !!entry.handler)
     .map(entry => entry.code);
 
-  await syncMcpOnlyEntries(prisma, API_REGISTRY);
+  await syncMcpOnlyEntries(prisma, API_REGISTRY, RETIRED_PERSONA_API_CODES);
   console.log('🔧 Syncing MCP handler status...');
 
   // 有 handler 的条目以 API_REGISTRY 为准同步 MCP 专属 schema。
