@@ -1,0 +1,46 @@
+// 独立审批域。只有脱敏后的候选快照，绝不保存服务凭据或原始会话。
+model TbPersonaApprovalBatch {
+  id              String    @id @db.VarChar(80)
+  title           String    @db.VarChar(96)
+  status          String    @db.VarChar(16)
+  revision        Int       @default(1)
+  candidate_count Int
+  decided_count   Int       @default(0)
+  items           Json
+  claim_hash      String?   @db.Char(64)
+  failure_code    String?   @db.VarChar(32)
+  submitted_by    Int?
+  submitted_at    DateTime? @db.DateTime(3)
+  created_at      DateTime  @default(now()) @db.DateTime(3)
+  updated_at      DateTime  @updatedAt @db.DateTime(3)
+
+  @@index([status, id])
+  @@index([created_at])
+  @@map("tb_persona_approval_batch")
+}
+
+// 批次间仍需去重。即使某个候选被更高版本替换，也不能再把旧版本导入另一批。
+model TbPersonaApprovalIdentity {
+  candidate_id String @db.VarChar(80)
+  version      Int
+  batch_id     String @db.VarChar(80)
+
+  @@id([candidate_id, version])
+  @@index([batch_id])
+  @@map("tb_persona_approval_identity")
+}
+
+// 只追加，受限字段快照用于追溯每次决定与修订，读取操作只存元数据。
+model TbPersonaApprovalAudit {
+  id           BigInt   @id @default(autoincrement())
+  batch_id     String?  @db.VarChar(80)
+  actor        String   @db.VarChar(32)
+  action       String   @db.VarChar(48)
+  revision     Int?
+  detail       Json
+  created_at   DateTime @default(now()) @db.DateTime(3)
+
+  @@index([batch_id, revision])
+  @@index([created_at])
+  @@map("tb_persona_approval_audit")
+}
