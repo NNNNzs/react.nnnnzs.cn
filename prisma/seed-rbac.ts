@@ -11,7 +11,6 @@
  */
 
 import { RETIRED_PERSONA_API_CODES, syncMcpOnlyEntries } from '../scripts/db/sync-mcp-only';
-import { personaApprovalEntries } from '../src/services/mcp/persona-approval-entries';
 import { createScriptPrismaClient } from '../scripts/prisma-client';
 import { PERSONA_APPROVAL_MANAGE } from '../src/constants/permissions';
 import { ADMIN_REQUIRED_PERMISSIONS, ADMIN_ROLE_CODE } from '../src/constants/roles';
@@ -783,6 +782,8 @@ async function main() {
   console.log('🚀 Starting RBAC seed...\n');
 
   try {
+    // CLI 由 createScriptPrismaClient 加载 .env；随后才导入可能初始化应用 Prisma 的定义。
+    const { personaApprovalEntries } = await import('../src/services/mcp/persona-approval-entries');
     await seedPermissions_();
     await seedRoles_();
     await seedApiRegistry_();

@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -93,7 +96,14 @@ test('统一 RBAC seed 补齐审批工具、清理两条旧接口并保留已有
       module: 'persona', permission_code: 'persona:manage', auto_discovered: 0 },
   });
   const before = await prisma.tbPersonaApprovalBatch.count();
-  const runSeed = () => promisify(execFile)(process.execPath, ['--import', 'tsx', 'prisma/seed-rbac.ts']);
+  // 模拟站长只在 .env 配置 DATABASE_URL，而未在 shell 导出变量。
+  const envDir = await mkdtemp(join(tmpdir(), 'persona-rbac-seed-'));
+  t.after(() => rm(envDir, { recursive: true, force: true }));
+  const dotenvPath = join(envDir, '.env');
+  await writeFile(dotenvPath, `DATABASE_URL=${JSON.stringify(url.href)}\n`, { mode: 0o600 });
+  const env: NodeJS.ProcessEnv = { ...process.env, DOTENV_CONFIG_PATH: dotenvPath };
+  delete env.DATABASE_URL;
+  const runSeed = () => promisify(execFile)('pnpm', ['exec', 'tsx', 'prisma/seed-rbac.ts'], { env });
 
   await runSeed();
   const codes = ['persona_batch_upsert', 'persona_batch_status', 'persona_batch_list',
