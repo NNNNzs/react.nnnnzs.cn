@@ -382,3 +382,5 @@ if (hasPermission(COLLECTION_VIEW)) {
 ### MCP 专属逻辑接口
 
 `API_REGISTRY` 可收录没有独立 HTTP 路由的 MCP 操作（`mcpOnly`），例如数字人审批的五个批次操作。同一路由上的 `/api/mcp#编码` 仅用于区分注册表记录，不参与 HTTP 路由匹配。同步脚本按稳定编码补齐描述和 schema；MCP 专属条目新装默认关闭，已配置的工具名、权限和开关不覆盖。运行时仅从已启用的数据库记录解析，缺 handler、重复工具名、错误权限绑定时拒绝暴露。审批工具执行前重新读取注册配置和 LTK 账号权限。
+
+数字人审批沿用 `pnpm exec tsx prisma/seed-rbac.ts`：该入口初始化权限与审批接口项，通用接口同步也复用同一套接口元数据逻辑。两者不会保留已退役的 `persona_status` / `persona_action` 注册记录。

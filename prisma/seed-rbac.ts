@@ -7,9 +7,11 @@
  * 3. 角色-权限关联（TbRolePermission）
  * 4. 接口注册表（TbApiRegistry）
  *
- * 使用方式：npx tsx prisma/seed-rbac.ts
+ * 使用方式：pnpm exec tsx prisma/seed-rbac.ts
  */
 
+import { RETIRED_PERSONA_API_CODES, syncMcpOnlyEntries } from '../scripts/db/sync-mcp-only';
+import { personaApprovalEntries } from '../src/services/mcp/persona-approval-entries';
 import { createScriptPrismaClient } from '../scripts/prisma-client';
 import { PERSONA_APPROVAL_MANAGE } from '../src/constants/permissions';
 import { ADMIN_REQUIRED_PERMISSIONS, ADMIN_ROLE_CODE } from '../src/constants/roles';
@@ -784,6 +786,7 @@ async function main() {
     await seedPermissions_();
     await seedRoles_();
     await seedApiRegistry_();
+    await syncMcpOnlyEntries(prisma, personaApprovalEntries, RETIRED_PERSONA_API_CODES);
 
     console.log('\n✨ RBAC seed completed successfully!');
   } catch (error) {
