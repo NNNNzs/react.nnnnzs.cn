@@ -53,7 +53,7 @@ const byId = z.strictObject({ id: idSchema });
 export const approvalToolSchemas = {
   persona_batch_upsert: upsert,
   persona_batch_list: z.strictObject({
-    status: status.optional(), after: idSchema.optional(), limit: z.number().int().min(1).max(100).optional(),
+    status: z.enum(['submitted', 'processing', 'failed']).optional(), after: idSchema.optional(), limit: z.number().int().min(1).max(100).optional(),
   }),
   persona_batch_status: byId,
   persona_batch_decisions: byId,

@@ -45,6 +45,7 @@ import {
   CHAT_LOG_VIEW,
   CDN_PURGE_VIEW,
   ANALYTICS_VIEW,
+  PERSONA_APPROVAL_MANAGE,
 } from "@/constants/permissions";
 
 const { Content } = Layout;
@@ -69,29 +70,11 @@ type RoutePermission = string | string[];
 export default function CLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, loading, hasPermission } = useAuth();
+  const { user, loading, hasPermission, hasDataPermission } = useAuth();
   const { setHeaderStyle, resetHeaderStyle } = useHeaderStyle();
   const { isMobile } = useBreakpoint(MOBILE_BREAKPOINT);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [approvalOwner, setApprovalOwner] = useState<number | null>(null);
-  const approvalUser = user && hasPermission(USER_MANAGE) ? user.id : null;
-
-  useEffect(() => {
-    if (!approvalUser) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    void fetch("/api/persona-approvals/access", {
-      cache: "no-store", credentials: "same-origin", redirect: "error", signal,
-    })
-      .then(response => response.ok ? response.json() : null)
-      .then(result => {
-        if (!signal.aborted) setApprovalOwner(result?.status && result.data?.allowed ? approvalUser : null);
-      })
-      .catch(() => { if (!signal.aborted) setApprovalOwner(null); });
-    return () => controller.abort();
-  }, [approvalUser]);
-
   const selectedMenuKeys = useMemo(
     () => [pathname.startsWith(AI_LAB_ROUTE) ? AI_LAB_ROUTE : pathname],
     [pathname]
@@ -190,7 +173,7 @@ export default function CLayout({ children }: { children: React.ReactNode }) {
       });
     }
 
-    if (approvalUser && approvalOwner === approvalUser) {
+    if (hasDataPermission(PERSONA_APPROVAL_MANAGE)) {
       items.push({
         key: "/c/persona-approvals",
         icon: <SafetyOutlined />,
@@ -225,18 +208,19 @@ export default function CLayout({ children }: { children: React.ReactNode }) {
     }
 
     return items;
-  }, [approvalOwner, approvalUser, hasAnyPermission, hasPermission]);
+  }, [hasDataPermission, hasAnyPermission, hasPermission]);
 
   /**
    * 检查登录状态
    * 只有在 loading 完成后才检查，避免误判
    */
   useEffect(() => {
-    if (!loading && !user) {
+    // 审批页由服务端处理登录跳转并保留批次定位。
+    if (!loading && !user && pathname !== "/c/persona-approvals") {
       message.warning("请先登录");
       router.push("/login");
     }
-  }, [user, loading, router]);
+  }, [user, loading, router, pathname]);
 
   /**
    * 路径访问权限检查
@@ -259,7 +243,6 @@ export default function CLayout({ children }: { children: React.ReactNode }) {
         ['/c/config', CONFIG_VIEW],
         ['/c/user', USER_VIEW],
         ['/c/glb-model-inspector', USER_MANAGE],
-        ['/c/persona-approvals', USER_MANAGE],
         ['/c/roles', USER_MANAGE],
         ['/c/api-registry', USER_MANAGE],
         ['/c/permissions', USER_VIEW],

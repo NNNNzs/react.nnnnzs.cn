@@ -1,3 +1,5 @@
+import { canManagePersonaApproval } from '@/lib/persona-approval-auth';
+import type { AuthUser } from '@/types/auth';
 import type { Prisma, TbPersonaApprovalBatch } from '@/generated/prisma-client/client';
 import {
   ApprovalError, approvalToolSchemas, batchStatus, conflict, decide,
@@ -9,7 +11,7 @@ export { ApprovalError, approvalToolSchemas } from './domain';
 type Tx = Prisma.TransactionClient;
 type Row = TbPersonaApprovalBatch;
 
-// 入口分别验证站长会话、独立服务身份；不接收调用方传入的 actor / 凭据字段。
+// 人工动作使用服务端会话账号；MCP 动作使用经过授权的 LTK 对应账号。
 function owner(actorId: number) {
   if (!Number.isSafeInteger(actorId) || actorId <= 0) throw new ApprovalError(403, 'forbidden', '无权操作');
   return 'admin:' + actorId;
@@ -153,8 +155,9 @@ export async function updateApprovalBatch(actorId: number, id: string, input: un
   });
 }
 
-export async function executeApprovalTool(tool: string, input: unknown) {
-  const actor = 'hermes';
+export async function executeApprovalTool(tool: string, input: unknown, user: AuthUser | null) {
+  if (!canManagePersonaApproval(user)) throw new ApprovalError(403, 'forbidden', '未获数字人审批权限');
+  const actor = 'mcp:' + user.id;
   switch (tool) {
     case 'persona_batch_upsert': {
       const request = parse(approvalToolSchemas[tool], input);
@@ -168,7 +171,7 @@ export async function executeApprovalTool(tool: string, input: unknown) {
       const { status, after, limit = 25 } = parse(approvalToolSchemas[tool], input);
       return transact(async tx => {
         const rows = await tx.tbPersonaApprovalBatch.findMany({
-          where: { status, id: after && { gt: after } }, orderBy: { id: 'asc' },
+          where: { submitted_at: { not: null }, status: status ?? { in: ['submitted', 'processing', 'failed'] }, id: after && { gt: after } }, orderBy: { id: 'asc' },
           select: summaryFields, take: limit + 1,
         });
         const items = rows.slice(0, limit).map(summary);
@@ -186,7 +189,13 @@ export async function executeApprovalTool(tool: string, input: unknown) {
           conflict('只可读取已提交且未撤回的批次');
         }
         await audit(tx, actor, tool, row);
-        return tool === 'persona_batch_status' ? summary(row) : detail(row);
+        if (tool === 'persona_batch_status') return summary(row);
+        return {
+          ...summary(row),
+          items: readSnapshot(row).items.map(({ id, version, sourceRef, decision, level, publicSummary, result, publicVersion, failureCode }) => ({
+            id, version, sourceRef, decision, level, publicSummary, result, publicVersion, failureCode,
+          })),
+        };
       });
     }
     case 'persona_batch_result': {

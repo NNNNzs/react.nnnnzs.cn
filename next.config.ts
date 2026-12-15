@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
     ],
   },
   reactCompiler: true,
+  // 私有后台路由可明确返回 403，而非伪装成不存在。
+  experimental: { authInterrupts: true },
   async headers() {
     const privateRouteHeaders = [
       { key: 'Cache-Control', value: 'no-store, max-age=0' },

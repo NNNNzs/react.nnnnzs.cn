@@ -53,3 +53,6 @@ export const CDN_PURGE_VIEW = 'cdn:purge:view';
 
 /** 全站访问统计。 */
 export const ANALYTICS_VIEW = 'analytics:view';
+
+/** 数字人审批是共享资源，必须显式授予 all。 */
+export const PERSONA_APPROVAL_MANAGE = 'persona-approval:manage';
