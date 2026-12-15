@@ -74,6 +74,24 @@ export default function CLayout({ children }: { children: React.ReactNode }) {
   const { isMobile } = useBreakpoint(MOBILE_BREAKPOINT);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [approvalOwner, setApprovalOwner] = useState<number | null>(null);
+  const approvalUser = user && hasPermission(USER_MANAGE) ? user.id : null;
+
+  useEffect(() => {
+    if (!approvalUser) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetch("/api/persona-approvals/access", {
+      cache: "no-store", credentials: "same-origin", redirect: "error", signal,
+    })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (!signal.aborted) setApprovalOwner(result?.status && result.data?.allowed ? approvalUser : null);
+      })
+      .catch(() => { if (!signal.aborted) setApprovalOwner(null); });
+    return () => controller.abort();
+  }, [approvalUser]);
+
   const selectedMenuKeys = useMemo(
     () => [pathname.startsWith(AI_LAB_ROUTE) ? AI_LAB_ROUTE : pathname],
     [pathname]
@@ -172,6 +190,14 @@ export default function CLayout({ children }: { children: React.ReactNode }) {
       });
     }
 
+    if (approvalUser && approvalOwner === approvalUser) {
+      items.push({
+        key: "/c/persona-approvals",
+        icon: <SafetyOutlined />,
+        label: "数字人审批",
+      });
+    }
+
     if (hasPermission(USER_MANAGE)) {
       items.push({
         key: "/c/glb-model-inspector",
@@ -199,7 +225,7 @@ export default function CLayout({ children }: { children: React.ReactNode }) {
     }
 
     return items;
-  }, [hasAnyPermission, hasPermission]);
+  }, [approvalOwner, approvalUser, hasAnyPermission, hasPermission]);
 
   /**
    * 检查登录状态
@@ -233,6 +259,7 @@ export default function CLayout({ children }: { children: React.ReactNode }) {
         ['/c/config', CONFIG_VIEW],
         ['/c/user', USER_VIEW],
         ['/c/glb-model-inspector', USER_MANAGE],
+        ['/c/persona-approvals', USER_MANAGE],
         ['/c/roles', USER_MANAGE],
         ['/c/api-registry', USER_MANAGE],
         ['/c/permissions', USER_VIEW],
