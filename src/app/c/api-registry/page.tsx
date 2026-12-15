@@ -125,6 +125,7 @@ interface ApiRegistryItem {
   permission_code: string | null;
   mcp_enabled: number;
   mcp_available: number;
+  mcp_config_error?: string | null;
   mcp_tool_name: string | null;
   input_schema: string | null;
   cache_tags: string | null;
@@ -356,11 +357,11 @@ function ApiRegistryPageContent() {
       key: "mcp_enabled",
       width: 70,
       render: (enabled: number, record: ApiRegistryItem) => (
-        <Tooltip title={record.mcp_available === 0 ? "该接口未实现 MCP handler" : ""}>
+        <Tooltip title={record.mcp_config_error || ""}>
           <Switch
             size="small"
             checked={enabled === 1}
-            disabled={record.mcp_available === 0}
+            disabled={record.mcp_available === 0 && enabled !== 1}
             onChange={(checked) => handleToggleMcp(record, checked)}
           />
         </Tooltip>

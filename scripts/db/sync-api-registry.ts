@@ -8,6 +8,7 @@
 
 import fg from 'fast-glob';
 import * as path from 'path';
+import { syncMcpOnlyEntries } from './sync-mcp-only';
 
 // PrismaClient
 let prisma: any = null;
@@ -182,11 +183,12 @@ async function main() {
     .filter(entry => !!entry.handler)
     .map(entry => entry.code);
 
+  await syncMcpOnlyEntries(prisma, API_REGISTRY);
   console.log('🔧 Syncing MCP handler status...');
 
   // 有 handler 的条目以 API_REGISTRY 为准同步 MCP 专属 schema。
   // 例如 REST 创建素材不接收 draft_id，但 create_content_asset MCP 工具支持该参数。
-  for (const entry of API_REGISTRY.filter(item => !!item.handler)) {
+  for (const entry of API_REGISTRY.filter(item => !!item.handler && !item.mcpOnly)) {
     await prisma.tbApiRegistry.updateMany({
       where: { code: entry.code },
       data: {

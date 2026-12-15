@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { authenticateMcpRequestEnhanced } from '@/services/mcpAuth';
@@ -10,8 +11,9 @@ import { getAllTags } from '@/services/tag';
 import { getCollectionList } from '@/services/collection';
 import { getPublicOrigin } from '@/lib/mcp-oauth-metadata';
 import { registerMcpPromptResources, registerMcpPrompts } from '@/services/mcp/register-mcp-prompts';
-import { approvalToolError, canUsePersonaApprovalTools, isPersonaApprovalTool, registerPersonaApprovalTools } from '@/services/mcp/register-persona-approval';
-import { approvalToolSchemas } from '@/services/persona-approval';
+import { canUseMcpEntry } from '@/lib/mcp-registry-config';
+import { mcpRegistryError } from '@/lib/mcp-adapter';
+import type { ApiRegistryEntry } from '@/lib/api-registry';
 import type { AuthUser } from '@/types/auth';
 
 function createMcpAuthErrorResponse(request: NextRequest, requestId: string | number | null) {
@@ -72,13 +74,16 @@ function withStreamableHttpHeaders(request: NextRequest) {
 }
 
 // Factory to create server instance with auth context
-async function createMcpServer(headers: Headers, initialUser: AuthUser | null) {
+async function createMcpServer(headers: Headers, initialUser: AuthUser | null, mcpEntries: ApiRegistryEntry[]) {
   let user = initialUser;
 
   const server = new McpServer({
     name: "React Blog MCP",
     version: "2.0.0"
-  });
+  }, { capabilities: { tools: {} } });
+  if (!mcpEntries.length) {
+    server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [] }));
+  }
 
   // Helper to ensure auth via Bearer Token，返回已认证用户信息（包含权限）
   const ensureAuth = async (): Promise<AuthUser> => {
@@ -100,45 +105,31 @@ async function createMcpServer(headers: Headers, initialUser: AuthUser | null) {
   // ============================
   // 从接口注册表自动注册 MCP 工具（按用户权限过滤）
   // ============================
-  let allMcpEntries: Awaited<ReturnType<typeof getMcpEnabledEntries>>;
-  try {
-    allMcpEntries = await getMcpEnabledEntries();
-  } catch (err) {
-    console.error('[MCP] getMcpEnabledEntries failed:', err);
-    allMcpEntries = [];
-  }
-  const mcpEntries = user
-    ? allMcpEntries.filter(entry =>
-        !entry.permissionCode || user!.permissions.includes(entry.permissionCode)
-      )
-    : allMcpEntries;
-
   for (const entry of mcpEntries) {
-    // 专用权限不可被通用接口配置中的工具别名覆盖。
-    if (isPersonaApprovalTool(entry.mcpToolName)) continue;
-    const inputSchema = entry.inputSchema ? jsonSchemaToZod(entry.inputSchema) : {};
-
-    server.registerTool(
-      entry.mcpToolName!,
-      {
-        title: entry.name,
-        description: entry.description || entry.name,
-        inputSchema,
-      },
-      async (args) => {
-        const authedUser = await ensureAuth();
-        // 权限检查（功能权限 + 数据权限）统一在 handleMcpToApi 中完成
-        return await handleMcpToApi(entry, args, authedUser, headers);
+    const inputSchema = entry.mcpInput ?? (entry.inputSchema ? jsonSchemaToZod(entry.inputSchema) : {});
+    server.registerTool(entry.mcpToolName!, {
+      title: entry.name, description: entry.description || entry.name, inputSchema,
+      annotations: entry.mcpReadOnly === undefined ? undefined : { readOnlyHint: entry.mcpReadOnly },
+    }, async (args) => {
+      if (entry.mcpAuth === 'ltk-all') {
+        // 解析当前注册表和 LTK 对应权限，不能执行已禁用、改名、重绑或被撤权的工具。
+        try {
+          const token = getTokenFromRequest(headers);
+          const [currentEntries, currentUser] = await Promise.all([
+            getMcpEnabledEntries(), token ? validateTokenWithPermissions(token) : null,
+          ]);
+          const current = currentEntries.find(row => row.code === entry.code && row.mcpToolName === entry.mcpToolName);
+          if (!current || !currentUser || !canUseMcpEntry(current, currentUser, headers)) {
+            return mcpRegistryError('forbidden', '工具未启用或未获授权');
+          }
+          return await handleMcpToApi(current, args, currentUser, headers);
+        } catch {
+          return mcpRegistryError('unavailable', '审批服务暂不可用，请稍后重试');
+        }
       }
-    );
+      return await handleMcpToApi(entry, args, await ensureAuth(), headers);
+    });
   }
-
-  registerPersonaApprovalTools(server, headers, user, async () => {
-    const token = getTokenFromRequest(headers);
-    return token ? validateTokenWithPermissions(token) : null;
-  });
-
-  console.log(`✅ [MCP] 为用户 ${user?.account || 'unknown'} 注册了 ${mcpEntries.length}/${allMcpEntries.length} 个工具`);
 
   // Register tags as a resource
   server.registerResource(
@@ -309,19 +300,21 @@ export async function POST(request: NextRequest) {
 
     const token = getTokenFromRequest(request.headers);
     const user = token ? await validateTokenWithPermissions(token) : null;
+    const entries = await getMcpEnabledEntries();
+    const visibleEntries = entries.filter(entry => canUseMcpEntry(entry, user, request.headers));
     const params = (body as { params?: { name?: unknown; arguments?: unknown } } | null)?.params;
-    const tool = method === 'tools/call' ? params?.name : undefined;
-    if (isPersonaApprovalTool(tool)) {
-      const failure = !canUsePersonaApprovalTools(request.headers, user)
-        ? approvalToolError('forbidden', '需要获授数字人审批权限（全部数据）的博客 LTK')
-        : !approvalToolSchemas[tool].safeParse(params?.arguments ?? {}).success
-          ? approvalToolError('invalid_approval', '请检查审批工具参数和脱敏内容')
+    const entry = method === 'tools/call' ? entries.find(item => item.mcpToolName === params?.name) : undefined;
+    if (entry?.mcpInput) {
+      const failure = !visibleEntries.includes(entry)
+        ? mcpRegistryError('forbidden', '工具未启用或未获授权')
+        : !entry.mcpInput.safeParse(params?.arguments ?? {}).success
+          ? mcpRegistryError('invalid_approval', '请检查工具参数及脱敏内容')
           : null;
       if (failure) return NextResponse.json({ jsonrpc: '2.0', id: requestId, result: failure }, {
         headers: { 'Cache-Control': 'private, no-store' },
       });
     }
-    const server = await createMcpServer(request.headers, user);
+    const server = await createMcpServer(request.headers, user, visibleEntries);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
