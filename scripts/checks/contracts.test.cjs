@@ -29,6 +29,20 @@ test('路由、权限常量、注册表与 MCP 工具契约一致', async () => 
     const key = entry.method + ' ' + entry.apiPath;
     assert.ok(!keys.has(key), key);
     keys.add(key);
+    if (entry.mcpOnly) {
+      assert.match(entry.apiPath, /^\/api\/mcp#persona_batch_[a-z]+$/);
+      assert.equal(entry.method, 'POST');
+      assert.equal(entry.mcpEnabled, false);
+      assert.equal(entry.mcpAuth, 'ltk-all');
+      assert.equal(entry.permissionCode, 'persona-approval:manage');
+      assert.equal(typeof handler, 'function');
+      assert.equal(typeof entry.mcpInput?.safeParse, 'function');
+      assert.equal(entry.inputSchema?.type, 'object');
+      assert.equal(entry.inputSchema?.additionalProperties, false);
+      assert.ok(!tools.has(mcpToolName));
+      tools.add(mcpToolName);
+      continue;
+    }
     const declared = descriptors.get(entry.code);
     assert.ok(declared, entry.code);
     // 素材可以附带草稿；生图、语音使用独立的工具参数和说明。

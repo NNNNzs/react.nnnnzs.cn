@@ -9,6 +9,8 @@
  * 3. 创建类操作排除客户端传入的 created_by，防止权限提升
  */
 
+import { canUseMcpEntry } from '@/lib/mcp-registry-config';
+import { ApprovalError } from '@/services/persona-approval/domain';
 import { hasDataPermission } from '@/lib/permission';
 import type { ApiRegistryEntry } from '@/lib/api-registry';
 import type { AuthUser } from '@/types/auth';
@@ -24,6 +26,10 @@ export interface McpToolResult {
   isError?: boolean;
 }
 
+export function mcpRegistryError(code: string, message: string): McpToolResult {
+  return { isError: true, content: [{ type: 'text', text: JSON.stringify({ code, message }) }] };
+}
+
 /**
  * 将 MCP 工具调用转发到对应的 service handler
  */
@@ -33,11 +39,10 @@ export async function handleMcpToApi(
   user: AuthUser,
   headers: Headers,
 ): Promise<McpToolResult> {
-  void headers;
 
   try {
     // 1. 检查功能权限
-    if (entry.permissionCode && !user.permissions.includes(entry.permissionCode)) {
+    if (!canUseMcpEntry(entry, user, headers)) {
       return {
         isError: true,
         content: [{ type: "text", text: `无权限：需要 ${entry.permissionCode}` }],
@@ -68,7 +73,9 @@ export async function handleMcpToApi(
     }
 
     // 4. 创建类操作：排除客户端传入的 created_by，防止权限提升
-    const sanitizedArgs = { ...args };
+    const strictArgs = entry.mcpInput?.safeParse(args);
+    if (strictArgs && !strictArgs.success) return mcpRegistryError('invalid_approval', '请检查工具参数及脱敏内容');
+    const sanitizedArgs = { ...(strictArgs?.data ?? args) };
     if (entry.code.endsWith('_create')) {
       delete sanitizedArgs.created_by;
     }
@@ -91,6 +98,8 @@ export async function handleMcpToApi(
       content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
     };
   } catch (error) {
+    if (error instanceof ApprovalError) return mcpRegistryError(error.code, error.message);
+    if (entry.mcpAuth === 'ltk-all') return mcpRegistryError('unavailable', '审批服务暂不可用，请稍后重试');
     return {
       isError: true,
       content: [{

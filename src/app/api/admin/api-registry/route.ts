@@ -9,6 +9,8 @@ import { requirePermission } from '@/lib/permission';
 import { USER_VIEW, USER_MANAGE } from '@/constants/permissions';
 import { successResponse, errorResponse } from '@/dto/response.dto';
 import { prisma } from '@/lib/prisma';
+import { getEntryByCode } from '@/lib/api-registry';
+import { isMcpToolName } from '@/lib/mcp-registry-config';
 import type { ApiDescriptor } from '@/types/api-descriptor';
 
 /** 获取接口列表接口描述 */
@@ -109,7 +111,13 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       successResponse({
-        record: apis,
+        record: apis.map(api => {
+          const entry = getEntryByCode(api.code);
+          const error = !entry?.handler ? '当前版本没有 MCP handler'
+            : entry.mcpAuth === 'ltk-all' && api.permission_code !== entry.permissionCode
+              ? `请绑定 ${entry.permissionCode} 权限` : null;
+          return { ...api, mcp_available: entry?.handler ? 1 : 0, mcp_config_error: error };
+        }),
         total,
         pageNum,
         pageSize,
@@ -149,9 +157,29 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json(errorResponse('接口不存在'), { status: 404 });
     }
 
-    // 禁止启用没有 handler 的接口 MCP
-    if (updateData.mcp_enabled === 1 && existing.mcp_available === 0) {
-      return NextResponse.json(errorResponse('该接口未实现 MCP handler，无法启用'), { status: 400 });
+    const entry = getEntryByCode(existing.code);
+    const enabling = updateData.mcp_enabled === 1
+      || (updateData.status === 1 && (updateData.mcp_enabled ?? existing.mcp_enabled) === 1);
+    const nextName = updateData.mcp_tool_name === undefined ? existing.mcp_tool_name : updateData.mcp_tool_name;
+    const nextPermission = updateData.permission_code === undefined ? existing.permission_code : updateData.permission_code;
+
+    if (enabling && !entry?.handler) {
+      return NextResponse.json(errorResponse('当前版本没有 MCP handler，无法启用'), { status: 400 });
+    }
+    if (entry?.mcpAuth === 'ltk-all' && (enabling || updateData.permission_code !== undefined)
+      && nextPermission !== entry.permissionCode) {
+      return NextResponse.json(errorResponse(`审批工具必须绑定 ${entry.permissionCode}`), { status: 400 });
+    }
+    if ((entry?.mcpOnly && enabling || updateData.mcp_tool_name !== undefined && nextName !== null)
+      && !isMcpToolName(nextName)) {
+      return NextResponse.json(errorResponse('MCP 工具名须为 1–128 位英数字、点、下划线或连字符'), { status: 400 });
+    }
+    if (isMcpToolName(nextName) && (enabling || updateData.mcp_tool_name !== undefined)) {
+      const sameName = await prisma.tbApiRegistry.findFirst({
+        where: { id: { not: existing.id }, mcp_tool_name: nextName, status: 1, mcp_enabled: 1 },
+        select: { code: true },
+      });
+      if (sameName) return NextResponse.json(errorResponse('该 MCP 工具名已被其他启用的接口使用'), { status: 409 });
     }
 
     // 更新接口配置

@@ -5,11 +5,13 @@ import { writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { PERSONA_APPROVAL_MANAGE, POST_VIEW } from '@/constants/permissions';
+import { PERSONA_APPROVAL_MANAGE, POST_VIEW, USER_MANAGE, USER_VIEW } from '@/constants/permissions';
 import { generateToken, storeToken, TOKEN_KEY } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { closeRedis } from '@/lib/redis';
 import { createLongTermToken } from '@/services/token';
+import { personaApprovalEntries } from '@/services/mcp/persona-approval-entries';
+import { syncMcpOnlyEntries } from '../../scripts/db/sync-mcp-only';
 import { getUserById } from '@/services/user';
 
 test('现有博客 LTK 按分配权限发现/执行，发布回执丢包安全复用', { timeout: 150_000 }, async t => {
@@ -27,6 +29,15 @@ test('现有博客 LTK 按分配权限发现/执行，发布回执丢包安全�
     update: {},
   });
 
+  await syncMcpOnlyEntries(prisma, personaApprovalEntries);
+  const installed = await prisma.tbApiRegistry.findMany({ where: { code: { startsWith: 'persona_batch_' } } });
+  assert.equal(installed.length, 5);
+  assert.ok(installed.every(row => row.mcp_enabled === 0 && row.status === 1 && row.mcp_available === 1
+    && !!row.input_schema && row.permission_code === PERSONA_APPROVAL_MANAGE));
+  await prisma.tbApiRegistry.create({ data: { code: 'persona_status', name: '旧记录验证', module: 'persona-approval',
+    api_path: '/legacy_persona_status', api_method: 'POST', status: 1, mcp_available: 1, mcp_enabled: 1,
+    mcp_tool_name: 'legacy_no_handler', permission_code: PERSONA_APPROVAL_MANAGE } });
+
   const seed = randomUUID().slice(0, 8);
   const user = await prisma.tbUser.create({ data: { account: 'test_' + seed, nickname: '审批测试' } });
   const role = await prisma.tbRole.create({ data: { code: 'test_' + seed, name: '审批测试' } });
@@ -40,6 +51,12 @@ test('现有博客 LTK 按分配权限发现/执行，发布回执丢包安全�
     where: { code: POST_VIEW }, create: { code: POST_VIEW, name: '查看文章', module: 'post' }, update: {},
   });
   await prisma.tbRolePermission.create({ data: { role_id: role.id, permission_id: read.id, data_scope: 'all' } });
+  for (const code of [USER_VIEW, USER_MANAGE]) {
+    const permission = await prisma.tbPermission.upsert({
+      where: { code }, create: { code, name: code, module: 'user' }, update: {},
+    });
+    await prisma.tbRolePermission.create({ data: { role_id: role.id, permission_id: permission.id, data_scope: 'all' } });
+  }
   const session = generateToken();
   const blogUser = await getUserById(user.id);
   assert.ok(blogUser);
@@ -70,8 +87,10 @@ test('现有博客 LTK 按分配权限发现/执行，发布回执丢包安全�
   t.after(async () => { await client.close(); await closeRedis(); await prisma.$disconnect(); });
   await client.connect(transport(token));
 
+  const alias = 'persona_batch_dynamic_status';
+  let statusName = 'persona_batch_status';
   const calls = async (name: string, args: Record<string, unknown>) =>
-    client.callTool({ name: 'persona_batch_' + name, arguments: args });
+    client.callTool({ name: name === 'status' ? statusName : 'persona_batch_' + name, arguments: args });
   const data = async (name: string, args: Record<string, unknown>) => {
     const result = await calls(name, args);
     assert.ok(!result.isError, JSON.stringify(result));
@@ -89,6 +108,14 @@ test('现有博客 LTK 按分配权限发现/执行，发布回执丢包安全�
     '/c/persona-approvals?batch=' + batch);
 
   const visible = async () => (await client.listTools()).tools.filter(tool => tool.name.startsWith('persona_batch_'));
+  const admin = new URL('/api/admin/api-registry?module=persona-approval', base);
+  const legacy = await prisma.tbApiRegistry.findUniqueOrThrow({ where: { code: 'persona_status' } });
+  const configure = async (id: number, data: Record<string, unknown>) => fetch(admin, { method: 'PUT',
+    headers: { ...cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...data }) });
+  assert.deepEqual(await visible(), []);
+  assert.match(await (await fetch(admin, { headers: cookie })).text(), /当前版本没有 MCP handler/);
+  status(await configure(legacy.id, { mcp_enabled: 1 }), 400);
+  for (const row of installed) status(await configure(row.id, { mcp_enabled: 1 }), 200);
   assert.deepEqual(await visible(), []);
   assert.ok((await client.listTools()).tools.some(tool => tool.name === 'list_articles'));
   assert.match(JSON.stringify(await calls('status', { id: batch })), /forbidden/);
@@ -96,11 +123,42 @@ test('现有博客 LTK 按分配权限发现/执行，发布回执丢包安全�
   assert.deepEqual(await visible(), []);
   await prisma.tbRolePermission.updateMany({ where: { role_id: role.id, permission_id: perm.id }, data: { data_scope: 'all' } });
   assert.equal((await visible()).length, 5);
+  const statusRow = installed.find(row => row.code === 'persona_batch_status')!;
+  status(await configure(statusRow.id, { mcp_tool_name: alias }), 200);
+  await syncMcpOnlyEntries(prisma, personaApprovalEntries);
+  assert.ok((await visible()).some(tool => tool.name === alias));
+  assert.ok(!(await visible()).some(tool => tool.name === statusName));
+  const refused = async (name: string) => {
+    try {
+      const result = await client.callTool({ name, arguments: { id: batch } });
+      assert.equal(result.isError, true);
+    } catch (error) {
+      assert.match(String(error), /not found|unknown tool/i);
+    }
+  };
+  await refused(statusName);
+  statusName = alias;
+  status(await configure(statusRow.id, { mcp_enabled: 0 }), 200);
+  assert.ok(!(await visible()).some(tool => tool.name === alias));
+  await refused(alias);
+  await syncMcpOnlyEntries(prisma, personaApprovalEntries);
+  assert.ok(!(await visible()).some(tool => tool.name === alias));
+  status(await configure(statusRow.id, { mcp_enabled: 1, status: 0 }), 200);
+  assert.ok(!(await visible()).some(tool => tool.name === alias));
+  await refused(alias);
+  status(await configure(statusRow.id, { status: 1 }), 200);
+  status(await configure(statusRow.id, { permission_code: USER_MANAGE }), 400);
   status(await fetch(api, { headers: cookie }), 200);
   status(await fetch(api, { headers: { Authorization: 'Bearer ' + token } }), 401);
   status(await fetch(page, { headers: cookie }), 200);
 
-  await data('upsert', { id: batch, title: '审批集成测试', ready: true, candidates: [item] });
+  const rejected = randomUUID(), deferred = randomUUID();
+  await data('upsert', { id: batch, title: '审批集成测试', ready: true,
+    candidates: [item, { ...item, id: rejected, summary: '不发布的测试项' },
+      { ...item, id: deferred, summary: '暂缓的测试项' }] });
+  assert.match(await data('status', { id: batch }), /ready/);
+  assert.match(JSON.stringify(await calls('status', { id: batch, raw: 'private_fixture' })), /invalid_approval/);
+
   assert.doesNotMatch(await data('list', {}), new RegExp(batch));
   assert.match(JSON.stringify(await calls('decisions', { id: batch })), /approval_conflict/);
   const patch = (body: Record<string, unknown>) => fetch(new URL('/api/persona-approvals/' + batch, base), {
@@ -109,10 +167,19 @@ test('现有博客 LTK 按分配权限发现/执行，发布回执丢包安全�
   });
   status(await patch({ action: 'decide', candidateId: candidate, decision: 'approve', level: 'summary', revision: 1 }), 200);
   assert.doesNotMatch(await data('list', {}), new RegExp(batch));
-  status(await patch({ action: 'submit', revision: 2 }), 200);
+  status(await patch({ action: 'decide', candidateId: rejected, decision: 'reject', level: 'none', revision: 2 }), 200);
+  status(await patch({ action: 'decide', candidateId: deferred, decision: 'defer', level: 'none', revision: 3 }), 200);
+  status(await patch({ action: 'submit', revision: 4 }), 200);
   assert.match(await data('list', {}), new RegExp(batch));
   await data('result', { id: batch, action: 'claim', operationId });
-  assert.match(await data('decisions', { id: batch }), /脱敏测试摘要/);
+  const decisions = await data('decisions', { id: batch });
+  assert.match(decisions, /脱敏测试摘要/);
+  assert.doesNotMatch(decisions, /不发布的测试项|暂缓的测试项/);
+  for (const candidateId of [rejected, deferred]) {
+    const result = await calls('result', { id: batch, action: 'result', operationId, candidateId,
+      result: 'published', publicVersion: 'forbidden_version' });
+    assert.match(JSON.stringify(result), /approval_conflict/);
+  }
   const receipt = { id: batch, action: 'result', operationId, candidateId: candidate, result: 'published', publicVersion: 'version_1' };
   dropResponse = true;
   await assert.rejects(calls('result', receipt), /response lost/);

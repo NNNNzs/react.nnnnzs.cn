@@ -93,6 +93,9 @@ import {
   generateDraftImageSchema,
 } from '@/app/api/create/drafts/[id]/images/generate/route';
 
+import { personaApprovalEntries } from '@/services/mcp/persona-approval-entries';
+import { resolveMcpRegistryEntries } from '@/lib/mcp-registry-config';
+
 /** MCP 工具调用的 handler 类型 */
 export type McpHandler = (
   args: Record<string, unknown>,
@@ -101,6 +104,11 @@ export type McpHandler = (
 
 /** 接口注册表条目（继承 ApiDescriptor，仅补充运行时字段） */
 export interface ApiRegistryEntry extends ApiDescriptor {
+  /** MCP 专属逻辑操作，非独立 HTTP 路由。 */
+  mcpOnly?: boolean;
+  mcpAuth?: 'ltk-all';
+  mcpReadOnly?: boolean;
+  mcpInput?: z.ZodType<Record<string, unknown>>;
   /** API 路径模式 */
   apiPath: string;
   /** 是否暴露为 MCP 工具 */
@@ -140,6 +148,7 @@ function parseMcpInput<T>(
  * 元数据来自 route.ts descriptor，本文件仅补充 MCP 专属字段。
  */
 export const API_REGISTRY: ApiRegistryEntry[] = [
+  ...personaApprovalEntries,
   // ---- 文章模块 ----
   {
     ...postCreateRoute,
@@ -804,6 +813,7 @@ const registryByMcpTool: Map<string, ApiRegistryEntry> = new Map();
 
 // 构建索引
 for (const entry of API_REGISTRY) {
+  if (entry.mcpOnly) continue;
   const key = `${entry.method}:${entry.apiPath}`;
 
   // 区分精确路径和模式路径（含 [id] 等动态段）
@@ -875,20 +885,7 @@ export async function getMcpEnabledEntries(): Promise<ApiRegistryEntry[]> {
     where: { mcp_enabled: 1, status: 1 },
   });
 
-  return dbEntries
-    .map(db => {
-      const codeEntry = API_REGISTRY.find(e => e.code === db.code);
-      if (!codeEntry || !codeEntry.handler) {
-        return null;
-      }
-      return {
-        ...codeEntry,
-        mcpEnabled: true,
-        mcpToolName: db.mcp_tool_name || codeEntry.mcpToolName,
-        permissionCode: db.permission_code || codeEntry.permissionCode,
-      };
-    })
-    .filter((e): e is NonNullable<typeof e> => e !== null);
+  return resolveMcpRegistryEntries(dbEntries, API_REGISTRY);
 }
 
 /** 根据 MCP 工具名查找接口配置 */

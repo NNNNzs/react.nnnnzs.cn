@@ -3,7 +3,8 @@ import test from 'node:test';
 import type { AuthUser } from '@/types/auth';
 import { canManagePersonaApproval, hasPersonaApprovalLtk } from '@/lib/persona-approval-auth';
 import { PERSONA_APPROVAL_MANAGE } from '@/constants/permissions';
-import { canUsePersonaApprovalTools } from '@/services/mcp/register-persona-approval';
+import { canUseMcpEntry } from '@/lib/mcp-registry-config';
+import { personaApprovalEntries } from '@/services/mcp/persona-approval-entries';
 import { BodyError, permitApprovalOrigin, readApprovalJson } from '@/lib/persona-approval-http';
 
 const keeper: AuthUser = { account: 'test', nickname: 'test', avatar: '', id: 7, roles: ['editor'],
@@ -21,8 +22,8 @@ test('MCP 仅接受经过账号授权的现有 LTK Bearer，审批 HTTP 仍用�
   assert.equal(hasPersonaApprovalLtk(ltk), true);
   assert.equal(hasPersonaApprovalLtk(new Headers({ cookie: 'token=LTK_fixture' })), false);
   assert.equal(hasPersonaApprovalLtk(new Headers({ authorization: 'Bearer reader-fixture' })), false);
-  assert.equal(canUsePersonaApprovalTools(ltk, null), false);
-  assert.equal(canUsePersonaApprovalTools(ltk, keeper), true);
+  assert.equal(canUseMcpEntry(personaApprovalEntries[0], null, ltk), false);
+  assert.equal(canUseMcpEntry(personaApprovalEntries[0], keeper, ltk), true);
 });
 
 test('browser changes require the expected origin and JSON has a hard streaming cap', async () => {
