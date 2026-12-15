@@ -1,28 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AuthUser } from '@/types/auth';
-import { authenticatePersonaHermes, isPersonaApprovalAdmin, permitApprovalOriginForMcp } from '@/lib/persona-approval-auth';
+import { canManagePersonaApproval, hasPersonaApprovalLtk } from '@/lib/persona-approval-auth';
+import { PERSONA_APPROVAL_MANAGE } from '@/constants/permissions';
+import { canUsePersonaApprovalTools } from '@/services/mcp/register-persona-approval';
 import { BodyError, permitApprovalOrigin, readApprovalJson } from '@/lib/persona-approval-http';
 
-const keeper: AuthUser = { account: 'test', nickname: 'test', avatar: '', id: 7, roles: ['admin'], permissions: ['user:manage'], dataScopes: {'user:manage':'all'} };
-const hermesSecret = 'a'.repeat(43);
+const keeper: AuthUser = { account: 'test', nickname: 'test', avatar: '', id: 7, roles: ['editor'],
+  permissions: [PERSONA_APPROVAL_MANAGE], dataScopes: { [PERSONA_APPROVAL_MANAGE]: 'all' } };
 
-test('only an explicitly configured administrator account can approve', () => {
-  assert.equal(isPersonaApprovalAdmin(null, '7'), false);
-  assert.equal(isPersonaApprovalAdmin(keeper, undefined), false);
-  assert.equal(isPersonaApprovalAdmin(keeper, '8'), false);
-  assert.equal(isPersonaApprovalAdmin({ ...keeper, roles: ['editor'] }, '7'), false);
-  assert.equal(isPersonaApprovalAdmin(keeper, '7'), true);
+test('可分配权限覆盖任意角色，但仅授予 all 时可读写共享审批', () => {
+  assert.equal(canManagePersonaApproval(null), false);
+  assert.equal(canManagePersonaApproval({ ...keeper, roles: ['admin'], permissions: ['user:manage'] }), false);
+  assert.equal(canManagePersonaApproval({ ...keeper, dataScopes: { [PERSONA_APPROVAL_MANAGE]: 'self' } }), false);
+  assert.equal(canManagePersonaApproval(keeper), true);
 });
 
-test('Hermes is scoped to its own high-entropy bearer and machine calls', () => {
-  assert.equal(authenticatePersonaHermes(null, hermesSecret), false);
-  assert.equal(authenticatePersonaHermes('Bearer reader-example', hermesSecret), false);
-  assert.equal(authenticatePersonaHermes(`Bearer ${'b'.repeat(43)}`, hermesSecret), false);
-  assert.equal(authenticatePersonaHermes(`Bearer ${hermesSecret}`, undefined), false);
-  assert.equal(authenticatePersonaHermes(`Bearer ${hermesSecret}`, hermesSecret), true);
-  assert.equal(permitApprovalOriginForMcp(new Request('https://example.test')), true);
-  assert.equal(permitApprovalOriginForMcp(new Request('https://example.test', { headers: { Origin: 'https://example.test' } })), false);
+test('MCP 仅接受经过账号授权的现有 LTK Bearer，审批 HTTP 仍用博客会话', () => {
+  const ltk = new Headers({ authorization: 'Bearer LTK_fixture' });
+  assert.equal(hasPersonaApprovalLtk(ltk), true);
+  assert.equal(hasPersonaApprovalLtk(new Headers({ cookie: 'token=LTK_fixture' })), false);
+  assert.equal(hasPersonaApprovalLtk(new Headers({ authorization: 'Bearer reader-fixture' })), false);
+  assert.equal(canUsePersonaApprovalTools(ltk, null), false);
+  assert.equal(canUsePersonaApprovalTools(ltk, keeper), true);
 });
 
 test('browser changes require the expected origin and JSON has a hard streaming cap', async () => {

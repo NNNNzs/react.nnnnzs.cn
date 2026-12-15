@@ -10,6 +10,8 @@ import { getAllTags } from '@/services/tag';
 import { getCollectionList } from '@/services/collection';
 import { getPublicOrigin } from '@/lib/mcp-oauth-metadata';
 import { registerMcpPromptResources, registerMcpPrompts } from '@/services/mcp/register-mcp-prompts';
+import { approvalToolError, canUsePersonaApprovalTools, isPersonaApprovalTool, registerPersonaApprovalTools } from '@/services/mcp/register-persona-approval';
+import { approvalToolSchemas } from '@/services/persona-approval';
 import type { AuthUser } from '@/types/auth';
 
 function createMcpAuthErrorResponse(request: NextRequest, requestId: string | number | null) {
@@ -70,13 +72,8 @@ function withStreamableHttpHeaders(request: NextRequest) {
 }
 
 // Factory to create server instance with auth context
-async function createMcpServer(headers: Headers) {
-  // 提前认证，获取用户权限（用于动态过滤工具列表）
-  const token = getTokenFromRequest(headers);
-  let user: AuthUser | null = null;
-  if (token) {
-    user = await validateTokenWithPermissions(token);
-  }
+async function createMcpServer(headers: Headers, initialUser: AuthUser | null) {
+  let user = initialUser;
 
   const server = new McpServer({
     name: "React Blog MCP",
@@ -117,6 +114,8 @@ async function createMcpServer(headers: Headers) {
     : allMcpEntries;
 
   for (const entry of mcpEntries) {
+    // 专用权限不可被通用接口配置中的工具别名覆盖。
+    if (isPersonaApprovalTool(entry.mcpToolName)) continue;
     const inputSchema = entry.inputSchema ? jsonSchemaToZod(entry.inputSchema) : {};
 
     server.registerTool(
@@ -133,6 +132,11 @@ async function createMcpServer(headers: Headers) {
       }
     );
   }
+
+  registerPersonaApprovalTools(server, headers, user, async () => {
+    const token = getTokenFromRequest(headers);
+    return token ? validateTokenWithPermissions(token) : null;
+  });
 
   console.log(`✅ [MCP] 为用户 ${user?.account || 'unknown'} 注册了 ${mcpEntries.length}/${allMcpEntries.length} 个工具`);
 
@@ -303,7 +307,21 @@ export async function POST(request: NextRequest) {
       return createMcpAuthErrorResponse(request, requestId);
     }
 
-    const server = await createMcpServer(request.headers);
+    const token = getTokenFromRequest(request.headers);
+    const user = token ? await validateTokenWithPermissions(token) : null;
+    const params = (body as { params?: { name?: unknown; arguments?: unknown } } | null)?.params;
+    const tool = method === 'tools/call' ? params?.name : undefined;
+    if (isPersonaApprovalTool(tool)) {
+      const failure = !canUsePersonaApprovalTools(request.headers, user)
+        ? approvalToolError('forbidden', '需要获授数字人审批权限（全部数据）的博客 LTK')
+        : !approvalToolSchemas[tool].safeParse(params?.arguments ?? {}).success
+          ? approvalToolError('invalid_approval', '请检查审批工具参数和脱敏内容')
+          : null;
+      if (failure) return NextResponse.json({ jsonrpc: '2.0', id: requestId, result: failure }, {
+        headers: { 'Cache-Control': 'private, no-store' },
+      });
+    }
+    const server = await createMcpServer(request.headers, user);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -313,7 +331,9 @@ export async function POST(request: NextRequest) {
     const response = await transport.handleRequest(withStreamableHttpHeaders(request), { parsedBody: body });
     void transport.close();
     void server.close();
-    return response;
+    const headers = new Headers(response.headers);
+    headers.set('Cache-Control', 'private, no-store');
+    return new Response(response.body, { status: response.status, headers });
 
   } catch (error) {
     console.error("❌ [MCP] 处理请求时发生错误:", error);

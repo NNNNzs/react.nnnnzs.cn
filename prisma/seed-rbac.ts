@@ -11,6 +11,7 @@
  */
 
 import { createScriptPrismaClient } from '../scripts/prisma-client';
+import { PERSONA_APPROVAL_MANAGE } from '../src/constants/permissions';
 import { ADMIN_REQUIRED_PERMISSIONS, ADMIN_ROLE_CODE } from '../src/constants/roles';
 
 const prisma = createScriptPrismaClient();
@@ -27,6 +28,7 @@ interface PermissionSeed {
 
 const seedPermissions: PermissionSeed[] = [
   { code: 'analytics:view', name: '访问统计', module: 'analytics', type: 'menu', sort_order: 1 },
+  { code: PERSONA_APPROVAL_MANAGE, name: '数字人审批', module: 'persona-approval', type: 'menu', sort_order: 1 },
   // 文章模块
   { code: 'post:view', name: '查看文章', module: 'post', type: 'api', sort_order: 1 },
   { code: 'post:create', name: '创建文章', module: 'post', type: 'button', sort_order: 2 },
@@ -84,7 +86,7 @@ const seedRoles: RoleSeed[] = [
     code: 'admin',
     name: '管理员',
     description: '系统管理员，拥有所有权限',
-    permissions: seedPermissions.map(p => ({
+    permissions: seedPermissions.filter(p => p.code !== PERSONA_APPROVAL_MANAGE).map(p => ({
       permission_code: p.code,
       data_scope: 'all',
     })),
