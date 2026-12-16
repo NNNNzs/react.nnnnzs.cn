@@ -267,6 +267,31 @@ jobs:
           pnpm exec prisma db push
           echo "✅ 表结构同步完成"
 
+      # 同步部署文件：runner 直接 scp 到服务器，替代服务器上 git pull 整个仓库。
+      # 只同步部署真正依赖的三个文件；.env、db-backups、logs 等服务器本地文件不动。
+      - name: 同步部署文件到服务器
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || 22 }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 600 /dev/null /tmp/deploy_key
+          trap 'rm -f /tmp/deploy_key' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > /tmp/deploy_key
+          SSH_OPTS=(-i /tmp/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30)
+          ssh "${SSH_OPTS[@]}" -p "$DEPLOY_PORT" \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '${DEPLOY_DIR}/scripts/deploy'"
+          scp "${SSH_OPTS[@]}" -P "$DEPLOY_PORT" \
+            docker-compose.prod.yml "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_DIR}/"
+          scp "${SSH_OPTS[@]}" -P "$DEPLOY_PORT" \
+            scripts/purge-cdn.mjs "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_DIR}/scripts/"
+          scp "${SSH_OPTS[@]}" -P "$DEPLOY_PORT" \
+            scripts/deploy/deploy.sh "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_DIR}/scripts/deploy/"
+          echo "✅ 部署文件已同步（docker-compose.prod.yml、scripts/purge-cdn.mjs、scripts/deploy/deploy.sh）"
+
       - name: 服务器部署
         uses: appleboy/ssh-action@v1.0.3
         env:
@@ -282,15 +307,8 @@ jobs:
           script: |
             set -e
             cd ${{ secrets.DEPLOY_DIR }}
-            # 拉取最新代码（deploy.sh、purge_cdn.py 等脚本依赖此步骤）
-            if [ -d ".git" ]; then
-              echo "📥 拉取最新代码..."
-              # 先 stash 本地修改，pull 后再恢复
-              git stash || true
-              git fetch --all --tags --prune || true
-              git pull origin main || echo "⚠️  git pull 失败，使用现有代码继续部署"
-              git stash pop || true
-            fi
+            # 部署文件由上一步从 runner 直接 scp 同步，不再在服务器上 git pull
+            # （VPS 到 GitHub 链路慢且不可靠，git pull 经常超时/冲突）
             # 写入变更文件列表（临时文件，deploy 后清理）
             echo "${changed_files}" > /tmp/.deploy_changed_files
             if [ -f "${{ secrets.DEPLOY_SCRIPT }}" ]; then
