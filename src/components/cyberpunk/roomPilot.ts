@@ -103,7 +103,12 @@ function createPilotLoader() {
   }
 
   async function fetchAsset(asset: Asset) {
-    const response = await fetch(`/models/room-pilot/v1/${asset.file}`, { signal, integrity: asset.integrity });
+    // 拼接内容哈希作为版本查询参数，避免 CDN / 浏览器旧缓存与新 manifest 的 SRI 校验冲突。
+    const version = encodeURIComponent(asset.integrity.replace(/^sha256-/, '').slice(0, 12));
+    const response = await fetch(`/models/room-pilot/v1/${asset.file}?v=${version}`, {
+      signal,
+      integrity: asset.integrity,
+    });
     if (!response.ok) throw new Error(`${asset.file} HTTP ${response.status}`);
     return response;
   }
