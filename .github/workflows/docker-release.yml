@@ -173,7 +173,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         continue-on-error: true
         timeout-minutes: 5
-        run: python3 scripts/deploy/prewarm_docker_proxy.py
+        run: python3 scripts/deploy/prewarm_docker_proxy.py ${{ env.IMAGE_NAME }} ${{ steps.image.outputs.digest }}
 
       - name: 汇总构建耗时和产物体积
         continue-on-error: true
@@ -271,12 +271,13 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         env:
           changed_files: ${{ needs.skip-check.outputs.changed_files }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: ${{ secrets.DEPLOY_PORT || 22 }}
-          envs: changed_files
+          envs: changed_files,IMAGE_DIGEST
           command_timeout: 20m
           script: |
             set -e

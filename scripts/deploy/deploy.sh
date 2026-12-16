@@ -91,7 +91,14 @@ pull_image() {
     login_registry
     # 使用 docker pull 而非 docker-compose pull，确保拿到真正的 latest
     # docker-compose pull 有时因为缓存认为镜像已是最新，不会实际拉取
-    docker_pull_with_retry "${IMAGE_NAME}:latest" 3 10
+    # 有 digest 时按 digest 拉：镜像代理会缓存 tag 的 manifest，
+    # 按 latest 拉可能拿到上一版镜像且不报错
+    if [ -n "${IMAGE_DIGEST:-}" ]; then
+        docker_pull_with_retry "${IMAGE_NAME}@${IMAGE_DIGEST}" 3 10
+        docker tag "${IMAGE_NAME}@${IMAGE_DIGEST}" "${IMAGE_NAME}:latest"
+    else
+        docker_pull_with_retry "${IMAGE_NAME}:latest" 3 10
+    fi
 }
 
 # 在切换前给当前镜像保留专用标签，避免清理镜像时丢失回滚目标。

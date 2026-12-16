@@ -9,7 +9,9 @@ right after the push: it fetches the manifest and every blob through the
 proxy in parallel and discards the bodies, forcing the Worker to populate
 its R2 cache. The VPS deploy pull then hits the warm cache.
 
-Usage: prewarm_docker_proxy.py [repo] [tag] [proxy_host]
+Usage: prewarm_docker_proxy.py [repo] [tag-or-digest] [proxy_host]
+Pass the pushed digest (sha256:...) when available: the proxy caches
+tag manifests, so warming by tag can warm the previous image instead.
 Defaults: nnnnzs/react-nnnnzs-cn latest docker-proxy.nnnnzs.cn
 Exit code is always 0 unless arguments are invalid: pre-warming is an
 optimization and must never block a deployment.
