@@ -132,7 +132,6 @@ prepare_cdn_manifest() {
     local MANIFEST_DIR=".cdn-purge"
     local MANIFEST_FILE="${MANIFEST_DIR}/pending.json"
     local NEW_COMMIT
-    local OLD_COMMIT
     local VERSION
     local DIFF_FILE
 
@@ -146,12 +145,11 @@ prepare_cdn_manifest() {
         return 1
     fi
 
-    # 清单目录同时被 SSH 部署用户和容器内 nextjs 用户读写。
-    # 目录可能曾由 Docker daemon 创建并归 root 所有，先尝试宿主机 chmod；
-    # 失败时借助刚拉取的镜像以 root 身份修复宿主机挂载目录权限。
-    if ! chmod 0777 "$MANIFEST_DIR" 2>/dev/null; then
-        print_warn "⚠️  宿主机无法直接调整 ${MANIFEST_DIR} 权限，尝试通过 Docker 修复"
-        if ! docker run --rm --user 0:0 \
+    # 清单目录同时被 SSH 部署用户和容器内 nextjs 用户读写，靠 0777 共享。
+    # 目录归 root 所有时部署用户 chmod 会失败，但只要已可写就无需调整；
+    # 仅当不可写时才尝试修复（宿主机 chmod，失败再借镜像以 root 身份修）。
+    if [ ! -w "$MANIFEST_DIR" ]; then
+        if ! chmod 0777 "$MANIFEST_DIR" 2>/dev/null && ! docker run --rm --user 0:0 \
             --entrypoint /bin/sh \
             -v "$(pwd)/${MANIFEST_DIR}:/app/.cdn-purge" \
             "${IMAGE_NAME}:latest" \
@@ -164,21 +162,17 @@ prepare_cdn_manifest() {
     if [ -z "$NEW_COMMIT" ]; then
         NEW_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo "unknown")
     fi
-    OLD_COMMIT=$(docker inspect --format='{{ index .Config.Labels "commit" }}' "$CONTAINER_NAME" 2>/dev/null || echo "")
     VERSION=$(docker image inspect --format='{{ index .Config.Labels "version" }}' "${IMAGE_NAME}:latest" 2>/dev/null || echo "")
     if [ -z "$VERSION" ]; then
         VERSION=$(git describe --tags --exact-match 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo "unknown")
     fi
     DIFF_FILE=$(mktemp)
 
-    if [ -n "$OLD_COMMIT" ] &&
-       git cat-file -e "${OLD_COMMIT}^{commit}" 2>/dev/null &&
-       git cat-file -e "${NEW_COMMIT}^{commit}" 2>/dev/null; then
-        git diff --name-only "$OLD_COMMIT" "$NEW_COMMIT" > "$DIFF_FILE"
-        print_info "📋 使用已部署版本差异生成 CDN 清单: ${OLD_COMMIT}..${NEW_COMMIT}"
-    elif [ -f "/tmp/.deploy_changed_files" ] && [ -s "/tmp/.deploy_changed_files" ]; then
+    # 服务器不再 git pull，本地仓库没有新 commit 可 diff，
+    # CDN 清单直接依据 CI 传入的本次变更文件列表生成。
+    if [ -f "/tmp/.deploy_changed_files" ] && [ -s "/tmp/.deploy_changed_files" ]; then
         cp "/tmp/.deploy_changed_files" "$DIFF_FILE"
-        print_warn "⚠️  无法解析已部署 commit，使用 CI 变更文件列表"
+        print_info "📋 使用 CI 变更文件列表生成 CDN 清单"
     else
         print_warn "⚠️  无法确定部署差异，生成全站刷新清单"
         if command -v node >/dev/null 2>&1; then
