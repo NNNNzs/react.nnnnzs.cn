@@ -1,28 +1,32 @@
 'use client';
 
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { HomepageSceneVariant } from '../theme';
 import { ROOM, WINDOW } from './shared';
 import { createCityTexture } from './textures';
+import { createPilotCity } from './pilotCity';
 
 function WindowView({
+  modelFrame,
   variant,
   windowMeshRef,
   windowCenterX,
   windowCenterY,
 }: {
+  modelFrame: boolean;
   variant: HomepageSceneVariant;
   windowMeshRef: React.RefObject<THREE.Mesh | null>;
   windowCenterX: number;
   windowCenterY: number;
 }) {
   const hd = ROOM.depth / 2;
-  const cityTexture = useMemo(() => createCityTexture(variant), [variant]);
+  const cityTexture = useMemo(() => modelFrame ? createPilotCity(variant) : createCityTexture(variant), [modelFrame, variant]);
+  useEffect(() => () => cityTexture.dispose(), [cityTexture]);
 
   useFrame(() => {
-    if (!windowMeshRef.current) return;
+    if (modelFrame || !windowMeshRef.current) return;
     const t = performance.now() * 0.001;
     const mat = windowMeshRef.current.material as THREE.MeshStandardMaterial;
     if (mat) mat.emissiveIntensity = variant === 'day' ? 0.12 : 0.5 + Math.sin(t * 0.5) * 0.05;
@@ -31,13 +35,13 @@ function WindowView({
   return (
     <mesh position={[windowCenterX, windowCenterY, -hd + 0.02]} ref={windowMeshRef}>
       <planeGeometry args={[WINDOW.width, WINDOW.height]} />
-      <meshStandardMaterial
+      {modelFrame ? <meshBasicMaterial map={cityTexture} toneMapped={false} /> : <meshStandardMaterial
         map={cityTexture}
         emissiveMap={cityTexture}
         emissive={variant === 'day' ? '#fff2d0' : '#445577'}
         emissiveIntensity={variant === 'day' ? 0.12 : 0.5}
         toneMapped={false}
-      />
+      />}
     </mesh>
   );
 }
@@ -82,7 +86,7 @@ function WindowFrame({
   );
 }
 
-export default function WindowScene({ variant }: { variant: HomepageSceneVariant }) {
+export default function WindowScene({ variant, modelFrame = false }: { variant: HomepageSceneVariant; modelFrame?: boolean }) {
   const windowMeshRef = useRef<THREE.Mesh>(null);
   const windowCenterX = WINDOW.centerX ?? 0;
   const windowCenterY = WINDOW.bottomY + WINDOW.height / 2;
@@ -90,12 +94,13 @@ export default function WindowScene({ variant }: { variant: HomepageSceneVariant
   return (
     <>
       <WindowView
+        modelFrame={modelFrame}
         variant={variant}
         windowMeshRef={windowMeshRef}
         windowCenterX={windowCenterX}
         windowCenterY={windowCenterY}
       />
-      <WindowFrame variant={variant} windowCenterX={windowCenterX} windowCenterY={windowCenterY} />
+      {!modelFrame && <WindowFrame variant={variant} windowCenterX={windowCenterX} windowCenterY={windowCenterY} />}
     </>
   );
 }

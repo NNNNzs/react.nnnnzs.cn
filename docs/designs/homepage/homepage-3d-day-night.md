@@ -1,7 +1,9 @@
 # 首页 3D 昼夜双主题设计
 
-> **最后更新**: 2026-07-11
+> **最后更新**: 2026-12-16
 > **上级设计**: [站点级昼夜风格语义系统](./day-night-style-system.md)
+> **建模与渲染**: [房间美术与昼夜光照需求设计](./room-visual-quality.md)
+> **双光照资产**: [西北工作区双光照与资源约定](../../../assets/blender/room-pilot/README.md) · [首页浏览器对照](../../../assets/blender/room-pilot/README.md#首页验证)
 > **风格资料**: [赛博朋克风格元素资料库](../../reference/cyberpunk-style-elements.md)
 
 ## 背景

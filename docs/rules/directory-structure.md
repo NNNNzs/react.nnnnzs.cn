@@ -240,7 +240,12 @@ ReAct Agent 的工具定义按“共享能力、请求级上下文、Agent 能�
 #### 推荐结构
 ```txt
 src/components/cyberpunk/
-├── CyberpunkBanner.tsx      # 首页 3D 容器
+├── Homepage3DBanner.tsx    # 首页 3D 入口
+├── RoomScenePreview.tsx    # 独立路由 (/preview/room) 3D 昼夜预览容器
+├── LoadedSceneBanner.tsx   # 双光照 GLB 房间、镜头与热点共享组件
+├── roomCamera.ts           # 响应式相机机位与竖屏热点布局计算
+├── roomPilot.ts            # 双光照 GLB 资源校验、加载与释放
+├── CyberpunkBanner.tsx      # 程序化场景容器
 ├── CyberpunkLights.tsx      # 场景灯光与可见灯具
 ├── Room.tsx                 # 房间装配层
 ├── Furniture.tsx            # 家具装配层
@@ -252,6 +257,7 @@ src/components/cyberpunk/
 │   ├── RoomDetails.tsx
 │   ├── WallSection.tsx
 │   ├── WindowScene.tsx
+│   ├── pilotCity.ts         # 样板昼夜共用的窗外楼群
 │   ├── shared.ts
 │   └── textures.ts
 └── furniture/               # 家具/灯具子组件

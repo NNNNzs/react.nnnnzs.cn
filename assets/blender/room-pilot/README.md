@@ -1,0 +1,127 @@
+# 首页西北工作区样板
+
+[可编辑工程](../room-pilot.blend) · [基线副本](baseline.blend) · [节点与相机清单](baseline.json) · [计划索引](../../../docs/plans/README.md)
+
+## Blender Cycles 预览
+
+预览图、试烘图和几何 GLB 属于评审中间产物，不入库，由下文的复现命令输出到本目录。彩色视角包括西北工作区、首页全景、三联屏和第六层抽屉拉出 20 厘米，灰模另有服务器、侧前方和托盘视角。
+
+彩色图使用 1680 × 759、20 采样。全景、工作区和服务器按首页配置换算垂直 FOV 与相机坐标。侧前方和托盘视角仅用于检查模型。预览脚本读取首页原材质色表，补齐西墙，模拟灯光和屏幕亮度。城市窗景、屏幕内容、部署状态及页面界面由浏览器生成。木板与原地面分界位于房间中心线。
+
+## 资产与绑定
+
+基于 e403a68 和 Blender 5.1.2。原版与工作副本重新导出的 GLB 在节点、几何位置、法线、索引和材质上相同。4 个网格的基础 UV 最大差值为 5.96 × 10⁻⁸。清单使用 Three.js 米制坐标，矩阵按列存储。
+
+| 指标 | 原版 | 样板 |
+| --- | ---: | ---: |
+| 文件字节 | 2,237,224 | 3,856,876 |
+| 节点 | 305 | 333 |
+| 网格 | 288 | 316 |
+| 索引三角形 | 31,416 | 41,752 |
+| 材质 | 25 | 37 |
+| 内嵌底色贴图 | 0 | 4 |
+
+- 样板回读覆盖 17 个分区根节点、4 块屏幕、35 本书、8 个抽屉和 16 个灯面。80 个名称均唯一，父级和世界矩阵与原版一致，矩阵容差为 10⁻⁶。五个脚轮最低点均为 0 米。
+- 抽屉沿 Three.js 局部 +Z 移动 0.2 米，拉手、散热面和托盘是对应抽屉的子节点。双灯列固定在机柜右侧。第六层图使用独立副本模拟行程。
+- 北墙由 nw_wall 开洞，两个竖向分隔位于 X = −1.83 和 −0.53 米，窗框与灯槽随模型导出。接入样板时由 RoomEnvelope 提供西墙和东墙，WindowScene 只绘制窗景。原版加载路径仍使用原墙与窗框。
+- floor_base 顶面按中心线分区，西北面使用 Boards。Oak、Boards、Weave 和 Vent 均为脚本生成的 sRGB 贴图，已打包进工程并内嵌到 GLB，使用 TEXCOORD_0。
+- `probe` 视角输出 512 × 512、32 采样的地面试烘 PNG 与线性 EXR，只含漫反射直接光与间接光，排除底色、抽屉、书本及状态灯。临时 UV 只覆盖西北地面，左下角对应 Blender (−3.6, 0)，右上角对应 (0, 3.65)。试烘仅用于确认窗格与桌脚投影方向，正式光照见双光照样板。
+
+## 复现
+
+用 [建模模块](../../../scripts/blender/room_pilot.py) 操作基线的独立副本。先保留当前工程，将 baseline.blend 复制为工程目录下的 room-pilot.blend，打开副本并通过 Blender MCP 核对文件与未保存状态。在 Blender Python 环境执行以下代码。
+
+```python
+import bpy
+import runpy
+from pathlib import Path
+
+root = Path(bpy.data.filepath).parents[2]
+pilot = runpy.run_path(str(root / "scripts/blender/room_pilot.py"))
+pilot["build"]()
+```
+
+检查模型后保存副本，调用 `pilot["export"]()` 输出用于核对节点的 geometry.glb。已建模的工程可以单独调用导出函数。导出只包含可渲染的 Mesh 和 Empty，排除碰撞体、隐藏参考、相机和灯光。
+
+[渲染脚本](../../../scripts/blender/render_room_pilot.py) 在独立进程中读取样板。以下命令从仓库根目录执行，渲染灯组、辅助西墙和试烘 UV 只存在于预览进程。
+
+```sh
+blender --background assets/blender/room-pilot.blend --python-exit-code 1 --python scripts/blender/render_room_pilot.py -- clay
+blender --background assets/blender/room-pilot.blend --python-exit-code 1 --python scripts/blender/render_room_pilot.py -- day northwest desk drawer overview probe
+blender --background assets/blender/room-pilot.blend --python-exit-code 1 --python scripts/blender/render_room_pilot.py -- night northwest desk drawer overview probe
+```
+
+## 双光照样板
+
+[光照工程](../room-pilot-lighting.blend) · [正式 GLB](../../../public/models/room-pilot/v1/room.glb) · [绑定清单](../../../public/models/room-pilot/v1/manifest.json) · [首页验证](#首页验证)
+
+首页 `/`（[Homepage3DBanner](../../../src/components/cyberpunk/Homepage3DBanner.tsx)）与独立调试路由 `/preview/room`（[RoomScenePreview](../../../src/components/cyberpunk/RoomScenePreview.tsx)）统一通过 [LoadedSceneBanner](../../../src/components/cyberpunk/LoadedSceneBanner.tsx) 加载双光照 `v1` 场景，运行时不再加载旧版 `cyberpunk-homepage-room.glb`（仓库保留旧版 `.blend` 与 `.glb` 供建模基线与节点契约核对）。初次加载只请求 `room.glb` 和当前主题的两张图，按清单的 SHA-256 核对内容；首次载入失败时不渲染不完整场景，已有场景切换主题失败时保留上一次完整主题且失败纹理不缓存，下次切换重新请求。
+
+| 数据 | 日间 | 夜间 |
+| --- | --- | --- |
+| 2048 × 2048 漫反射光照 | [日间光照](../../../public/models/room-pilot/v1/day-light.png) | [夜间光照](../../../public/models/room-pilot/v1/night-light.png) |
+| 512 × 256 环境反射 | [日间环境](../../../public/models/room-pilot/v1/day-env.png) | [夜间环境](../../../public/models/room-pilot/v1/night-env.png) |
+| 线性光照还原倍率 | 4 | 20 |
+| 线性环境还原倍率 | 8 | 8 |
+
+光照工程将西北地面从 floor_base 拆为 nw_floor，保留其余地面，固化静态网格倒角。125 个静态网格的第二套 UV 共用一个图集。两个主题均为 Cycles 256 采样，4 次反弹，3 像素扩边。PNG 为 sRGB，Three.js 在解码后还原线性强度。光照纹理使用 TEXCOORD_1 和 flipY=false，关闭 mipmap 以限制跨岛采样。白色漫反射出射亮度转为辐照度时乘 π，替换实时漫反射，保留随视角变化的高光和环境反射。活动件沿用实时光照。
+
+从 P1 独立副本重建时，在没有同名 P2 文件的工作目录中使用 Blender MCP 调用 [prepare_room_lighting.py](../../../scripts/blender/prepare_room_lighting.py) 的 `prepare()`。该函数在新工程中展开 UV 并导出房间。随后运行以下命令，[烘焙模块](../../../scripts/blender/bake_room_lighting.py) 复用预览灯组，[清单脚本](../../../scripts/blender/room_pilot_manifest.py) 依赖 NumPy。发布新样板时整体更新版本目录和加载入口。
+
+```sh
+blender --background assets/blender/room-pilot-lighting.blend --python-exit-code 1 --python scripts/blender/render_room_pilot.py -- day atlas
+blender --background assets/blender/room-pilot-lighting.blend --python-exit-code 1 --python scripts/blender/render_room_pilot.py -- night atlas
+python3 scripts/blender/room_pilot_manifest.py
+```
+
+## 首页验证
+
+2026-12-16 在用户手动启动的 `next dev`（3000 端口）上执行。桌面 Chrome 159，Apple M5（ANGLE Metal），CSS 视口 1680 × 759，DPR 1，刷新率 120 Hz。原始帧记录和截图不入库，结论以本节为准。
+
+### 性能对照
+
+日间冷缓存加载各 3 次。传输量为开发服务器压缩后的实际字节。
+
+| 版本 | 就绪耗时（ms） | 中位数 | 传输量 |
+| --- | --- | ---: | ---: |
+| 原版 | 3266 / 2058 / 1883 | 2058 | 134,971 B |
+| 样板 | 3125 / 2804 / 2373 | 2804 | 3,910,650 B |
+
+预热后每段约 30 秒，静置与自由移动各 3 段。表中为帧间隔中位数 / 各段 P95，单位毫秒。
+
+| 主题 | 动作 | 原版 | 样板 |
+| --- | --- | --- | --- |
+| 日间 | 静置 | 8.3 / 9.0、9.0、8.9 | 8.3 / 9.2、9.1、8.9 |
+| 日间 | 移动 | 8.3 / 9.0、8.9、9.1 | 8.3 / 9.1、9.1、24.6 |
+| 夜间 | 静置 | 16.7 / 25.1、25.1、25.0 | 16.7 / 25.0、25.1、25.0 |
+| 夜间 | 移动 | 8.3 / 9.0、8.9、8.9 | 8.3 / 9.1、9.0、9.0 |
+
+- 样板日间就绪中位数多约 746 ms，传输量多约 3.8 MB，主要来自 2048 × 2048 光照 PNG 与带底色贴图的 GLB。
+- 日间移动第三段 P95 为 24.6 ms，其余两段为 9.1 ms，单次波动未复现。夜间静置两个版本的帧间隔相同。
+- 未记录绘制调用、显存峰值和生产构建数据。
+
+### 交互与资源
+
+| 检查项 | 结果 |
+| --- | --- |
+| 三联屏数据 | 通过，提交、部署和文章数据正常显示 |
+| 第六层抽屉 | 通过，拉出后切换昼夜，选中状态和部署卡片保留 |
+| 昼夜往返 10 轮 | 通过，始终一个 Canvas，无上下文丢失，每轮 WebGL 纹理净增量回到 0 |
+| 服务器聚焦与退出 | 通过，镜头飞至机柜，Esc 或「返回全景」回到全景，5 个热点恢复 |
+| 390 × 844 移动端 | 通过，竖屏自动启用底部紧凑热点栏与响应式机位，5 个热点全部位于视口内且不遮挡文案，工作区三联屏完整入画并支持一键返回全景 |
+
+### 异常与回退
+
+通过暂时移走 `public/models/room-pilot/v1/` 中的光照 PNG 返回 404 模拟加载失败，测试后已恢复并按 SHA-256 核对原文件。
+
+| 场景 | 结果 |
+| --- | --- |
+| 首次加载缺失光照 | 通过，SRI 校验拦截异常资源并记录错误，不伪装成加载成功、不混用旧版模型 |
+| 切换时缺失夜间光照 | 通过，站点界面进入夜间，3D 保留完整日间场景，未出现混搭 |
+| 恢复资源后重试 | 通过，再次切到夜间时重新请求光照并完整切换 |
+| 独立预览路由 | 通过，`/preview/room` 内置顶部昼夜切换栏，与首页 `/` 共享同一套双光照场景组件 |
+
+### 未验证
+
+- 真实手机、生产构建和 CDN 下的加载与帧率。
+- 绘制调用、显存峰值及后续其余分区细化后的全屋性能预算。

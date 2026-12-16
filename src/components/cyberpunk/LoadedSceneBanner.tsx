@@ -1,9 +1,9 @@
 'use client';
 
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { DownOutlined } from '@ant-design/icons';
-import { Html, PointerLockControls, useGLTF } from '@react-three/drei';
+import { Html, PointerLockControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing';
@@ -17,36 +17,22 @@ import { HOMEPAGE_THEME_PRESETS } from './theme';
 import RainEffect from './RainEffect';
 import SceneLights from './SceneLights';
 import WindowScene from './room/WindowScene';
+import { applyPilotLighting, useRoomPilot } from './roomPilot';
+import type { RoomPilot } from './roomPilot';
+import {
+  DEFAULT_FOCUS,
+  FOCUS_KEYS,
+  FOCUS_PRESETS,
+  resolveResponsiveCameraPose,
+  shouldUseCompactHotspotDock,
+} from './roomCamera';
+import type { FocusKey, FocusPreset } from './roomCamera';
 import {
   bindTexturesToScene,
   createSceneContentTextures,
   useMonitorScreenData,
   useSceneActivityData,
 } from './loadedSceneBindings';
-
-// Version the URL so an already-mounted useGLTF cache cannot retain the old white-material export.
-const MODEL_URL = '/models/cyberpunk-homepage-room.glb?v=2';
-type FocusKey = 'default' | 'desk' | 'living' | 'bookshelf' | 'server' | 'sleep';
-
-interface FocusPreset {
-  key: FocusKey;
-  label: string;
-  rootName: string;
-  position: [number, number, number];
-  target: [number, number, number];
-  marker: [number, number, number];
-  fov: number;
-}
-
-const DEFAULT_FOCUS: FocusPreset = {
-  key: 'default',
-  label: '全景',
-  rootName: 'room_root',
-  position: [-2.85, 2.2, 2.9],
-  target: [0.25, 1.02, -1.35],
-  marker: [0, 1.45, 2.2],
-  fov: 68,
-};
 
 // Invisible camera boundaries: keep the free camera inside the east wall and north/back wall.
 // Leave a small breathing gap so the lens does not clip into the GLB wall geometry.
@@ -55,15 +41,6 @@ const CAMERA_BOUNDS = {
   backZ: -3.25,
   floorY: 0.35,
 } as const;
-
-const FOCUS_PRESETS: Record<Exclude<FocusKey, 'default'>, FocusPreset> = {
-  // 聚焦镜头从各家具的可交互正面取位，避免从侧后方看模型导致内容和命中面被遮挡。
-  desk: { key: 'desk', label: '工作区', rootName: 'desk_root', position: [-2.16, 2.08, -0.1], target: [-2.16, 1.24, -2.38], marker: [-1.85, 1.4, -1.9], fov: 40 },
-  living: { key: 'living', label: '文章终端', rootName: 'article_terminal_root', position: [-0.28, 1.72, 2.62], target: [-0.28, 0.96, 0.3], marker: [-0.28, 1.4, 0.72], fov: 38 },
-  bookshelf: { key: 'bookshelf', label: '书架', rootName: 'bookshelf_root', position: [0.82, 1.56, -2.05], target: [3.08, 1.36, -2.05], marker: [3.15, 2.22, -2.52], fov: 46 },
-  server: { key: 'server', label: '服务器', rootName: 'server_rack_root', position: [-0.42, 1.48, 0.22], target: [-0.42, 1.02, -1.78], marker: [-0.42, 1.68, -2.04], fov: 44 },
-  sleep: { key: 'sleep', label: '睡眠区', rootName: 'bed_root', position: [-0.55, 1.75, 2.65], target: [2.56, 0.72, 0.66], marker: [2.56, 1.05, 0.66], fov: 44 },
-};
 
 const REQUIRED_CONTENT_NODES = [
   'monitor_left_screen',
@@ -108,7 +85,7 @@ const NIGHT_MATERIAL_COLORS: Record<string, string> = {
   M_Plant_Dark: '#143e31',
 };
 
-function applySceneVariantMaterials(scene: THREE.Object3D, variant: HomepageSceneVariant): () => void {
+function applySceneVariantMaterials(scene: THREE.Object3D, variant: HomepageSceneVariant, pilot: RoomPilot): () => void {
   const materials = new Set<THREE.MeshStandardMaterial>();
   scene.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
@@ -128,6 +105,7 @@ function applySceneVariantMaterials(scene: THREE.Object3D, variant: HomepageScen
   }));
 
   snapshots.forEach(({ material }) => {
+    if (pilot.receivers.includes(material)) return;
     const color = variant === 'day'
       ? DAY_MATERIAL_COLORS[material.name]
       : NIGHT_MATERIAL_COLORS[material.name];
@@ -135,10 +113,11 @@ function applySceneVariantMaterials(scene: THREE.Object3D, variant: HomepageScen
     material.metalness *= variant === 'day' ? 0.48 : 0.72;
     material.roughness = Math.min(1, material.roughness + (variant === 'day' ? 0.12 : 0.06));
     if (material.name.startsWith('M_Emit_')) {
-      material.emissiveIntensity *= variant === 'day' ? 0.22 : 0.38;
+      material.emissiveIntensity *= variant === 'day' ? 0 : 0.38;
     }
     material.needsUpdate = true;
   });
+  applyPilotLighting(pilot);
 
   return () => snapshots.forEach((snapshot) => {
     snapshot.material.color.copy(snapshot.color);
@@ -178,15 +157,7 @@ function collectFocusPresets(scene: THREE.Object3D): Record<FocusKey, FocusPrese
   return presets;
 }
 
-function SceneModel({
-  variant,
-  posts,
-  collections,
-  deployHistory,
-  screenData,
-  articleIndex,
-  onFocusReady,
-}: {
+interface SceneModelProps {
   variant: HomepageSceneVariant;
   posts: Post[];
   collections: BookshelfCollection[];
@@ -194,8 +165,13 @@ function SceneModel({
   screenData: ReturnType<typeof useMonitorScreenData>;
   articleIndex: number;
   onFocusReady: (presets: Record<FocusKey, FocusPreset>) => void;
-}) {
-  const { scene } = useGLTF(MODEL_URL);
+}
+
+function SceneModel({
+  scene, pilot, variant, posts, collections, deployHistory, screenData, articleIndex, onFocusReady,
+}: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot }) {
+  const size = useThree((state) => state.size);
+  const compactCards = shouldUseCompactHotspotDock(size.width, size.height);
   const deployRecords = useMemo(() => deployHistory ?? [], [deployHistory]);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
   const [selectedBook, setSelectedBook] = useState<string | null>(null);
@@ -239,9 +215,9 @@ function SceneModel({
     return () => hiddenArchitecture.forEach((object) => { object.visible = true; });
   }, [scene]);
 
-  useEffect(() => applySceneVariantMaterials(scene, variant), [scene, variant]);
+  useLayoutEffect(() => applySceneVariantMaterials(scene, variant, pilot), [scene, variant, pilot]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const restorers: Array<() => void> = [];
     for (let row = 1; row <= 8; row += 1) {
       const record = deployRecords.at(row - 1);
@@ -265,7 +241,7 @@ function SceneModel({
     return () => restorers.forEach((restore) => restore());
   }, [deployRecords, scene, variant]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const restore = bindTexturesToScene(scene, textures);
     return () => {
       restore();
@@ -367,7 +343,7 @@ function SceneModel({
         </Html>
       ) : null}
       {selectedServer && selectedServerPosition ? (
-        <Html position={[selectedServerPosition.x - 0.45, selectedServerPosition.y + 0.3, selectedServerPosition.z]} center distanceFactor={6} zIndexRange={[40, 20]}>
+        <Html position={[selectedServerPosition.x - (compactCards ? 0 : 0.45), selectedServerPosition.y + 0.3, selectedServerPosition.z]} center distanceFactor={6} zIndexRange={[40, 20]}>
           <div data-server-unit-card className="whitespace-nowrap rounded border border-cyan-300/35 bg-[#050611]/94 px-3 py-2 font-mono text-[10px] leading-relaxed text-cyan-100 shadow-[0_0_28px_rgba(0,240,255,0.18)] backdrop-blur">
             <div className="font-semibold text-cyan-50">NODE {String(selectedServerIndex + 1).padStart(2, '0')}</div>
             <div className={selectedDeploy?.status === 'failure' ? 'text-pink-400' : selectedDeploy?.status === 'deploying' ? 'text-amber-300' : 'text-cyan-300'}>{selectedDeploy?.status.toUpperCase() ?? 'STANDBY'}</div>
@@ -382,6 +358,7 @@ function SceneModel({
 
 function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
   const pointer = useRef(new THREE.Vector2());
+  const size = useThree((state) => state.size);
 
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
@@ -395,16 +372,18 @@ function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
   }, []);
 
   useFrame(({ camera }) => {
-    if (!reducedMotion) {
-      camera.position.x += (-2.85 + pointer.current.x * 0.2 - camera.position.x) * 0.05;
-      camera.position.y += (2.2 + pointer.current.y * 0.1 - camera.position.y) * 0.05;
-    }
-    camera.position.z += (2.9 - camera.position.z) * 0.08;
+    const pose = resolveResponsiveCameraPose(DEFAULT_FOCUS, size.width, size.height);
+    const parallax = !reducedMotion && size.width >= 768;
+    const targetX = pose.position[0] + (parallax ? pointer.current.x * 0.2 : 0);
+    const targetY = pose.position[1] + (parallax ? pointer.current.y * 0.1 : 0);
+    camera.position.x += (targetX - camera.position.x) * 0.06;
+    camera.position.y += (targetY - camera.position.y) * 0.06;
+    camera.position.z += (pose.position[2] - camera.position.z) * 0.08;
     if (camera instanceof THREE.PerspectiveCamera) {
-      camera.fov += (68 - camera.fov) * 0.05;
+      camera.fov += (pose.fov - camera.fov) * 0.06;
       camera.updateProjectionMatrix();
     }
-    camera.lookAt(0.25, 1.02, -1.35);
+    camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
   });
 
   return null;
@@ -421,21 +400,20 @@ function LoadingModel({ variant }: { variant: HomepageSceneVariant }) {
 }
 
 function CameraFlight({ focus }: { focus: FocusPreset }) {
-  const target = useRef(new THREE.Vector3(...focus.target));
-  const position = useRef(new THREE.Vector3(...focus.position));
-
-  useEffect(() => {
-    target.current.set(...focus.target);
-    position.current.set(...focus.position);
-  }, [focus]);
+  const size = useThree((state) => state.size);
+  const target = useMemo(() => new THREE.Vector3(), []);
+  const position = useMemo(() => new THREE.Vector3(), []);
 
   useFrame(({ camera }) => {
-    camera.position.lerp(position.current, 0.075);
+    const pose = resolveResponsiveCameraPose(focus, size.width, size.height);
+    target.set(pose.target[0], pose.target[1], pose.target[2]);
+    position.set(pose.position[0], pose.position[1], pose.position[2]);
+    camera.position.lerp(position, 0.075);
     if (camera instanceof THREE.PerspectiveCamera) {
-      camera.fov += (focus.fov - camera.fov) * 0.075;
+      camera.fov += (pose.fov - camera.fov) * 0.075;
       camera.updateProjectionMatrix();
     }
-    camera.lookAt(target.current);
+    camera.lookAt(target);
   });
   return null;
 }
@@ -562,12 +540,12 @@ function CameraBounds({ enabled }: { enabled: boolean }) {
 function SceneHotspots({ presets, onSelect }: { presets: Record<FocusKey, FocusPreset>; onSelect: (key: FocusKey) => void }) {
   return (
     <>
-      {(Object.keys(FOCUS_PRESETS) as Array<Exclude<FocusKey, 'default'>>).map((key) => {
+      {FOCUS_KEYS.map((key) => {
         const preset = presets[key];
         if (!preset) return null;
         return (
           <Html key={key} position={preset.marker} center distanceFactor={7} zIndexRange={[30, 10]}>
-            <button type="button" onClick={(event) => { event.stopPropagation(); onSelect(key); }} className="flex cursor-pointer items-center gap-2 whitespace-nowrap border border-cyan-200/55 bg-[#050611]/72 px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-cyan-50/90 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur transition hover:border-cyan-100 hover:bg-cyan-200/16">
+            <button data-room-hotspot={key} type="button" onClick={(event) => { event.stopPropagation(); onSelect(key); }} className="flex cursor-pointer items-center gap-2 whitespace-nowrap border border-cyan-200/55 bg-[#050611]/72 px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-cyan-50/90 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur transition hover:border-cyan-100 hover:bg-cyan-200/16">
               <span className="h-2.5 w-2.5 rounded-full bg-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.95)]" />
               {preset.label}
             </button>
@@ -582,10 +560,6 @@ function RoomEnvelope({ variant }: { variant: HomepageSceneVariant }) {
   const wallColor = variant === 'day' ? '#f1f5f9' : '#171d29';
   return (
     <>
-      <mesh position={[0, 2.425, -3.65]}>
-        <planeGeometry args={[7.2, 4.85]} />
-        <meshStandardMaterial color={wallColor} roughness={0.9} />
-      </mesh>
       <mesh position={[-3.6, 2.425, 0]} rotation={[0, Math.PI / 2, 0]}>
         <planeGeometry args={[7.3, 4.85]} />
         <meshStandardMaterial color={wallColor} roughness={0.9} />
@@ -629,8 +603,10 @@ function LoadedSceneFillLights({ variant }: { variant: HomepageSceneVariant }) {
 }
 
 function Scene({
+  pilot,
   variant,
   reducedMotion,
+  compactHotspots,
   posts,
   collections,
   deployHistory,
@@ -645,8 +621,10 @@ function Scene({
   onFpsUpdate,
   heroVisible,
 }: {
+  pilot: RoomPilot | null | undefined;
   variant: HomepageSceneVariant;
   reducedMotion: boolean;
+  compactHotspots: boolean;
   posts: Post[];
   collections: BookshelfCollection[];
   deployHistory: ReturnType<typeof useSceneActivityData>['deployHistory'];
@@ -663,6 +641,7 @@ function Scene({
 }) {
   const night = variant === 'night';
   const preset = HOMEPAGE_THEME_PRESETS[variant];
+  const modelProps = { variant, posts, collections, deployHistory, screenData, articleIndex, onFocusReady };
 
   return (
     <>
@@ -672,18 +651,22 @@ function Scene({
       <SceneLights variant={variant} />
       <LoadedSceneFillLights variant={variant} />
       <RoomEnvelope variant={variant} />
-      <WindowScene variant={variant} />
+      <WindowScene variant={variant} modelFrame />
       <Suspense fallback={<LoadingModel variant={variant} />}>
-        <SceneModel variant={variant} posts={posts} collections={collections} deployHistory={deployHistory} screenData={screenData} articleIndex={articleIndex} onFocusReady={onFocusReady} />
+        {pilot === undefined ? (
+          <LoadingModel variant={variant} />
+        ) : pilot ? (
+          <SceneModel {...modelProps} scene={pilot.scene} pilot={pilot} />
+        ) : null}
       </Suspense>
       {activeFocus === 'default' && !interactive ? <CameraRig reducedMotion={reducedMotion} /> : null}
       {activeFocus !== 'default' && !interactive ? <CameraFlight focus={focusPresets[activeFocus]} /> : null}
-      {activeFocus === 'default' && !interactive ? <SceneHotspots presets={focusPresets} onSelect={onFocusSelect} /> : null}
+      {activeFocus === 'default' && !interactive && !compactHotspots ? <SceneHotspots presets={focusPresets} onSelect={onFocusSelect} /> : null}
       <KeyboardCameraControls enabled={interactive} onActivate={onFreeExplore} />
       {interactive ? <PointerLockControls makeDefault enabled selector="[data-fps-canvas]" /> : null}
       <CameraBounds enabled={interactive} />
       <RendererStatsLogger onFpsUpdate={onFpsUpdate} />
-      {night && !reducedMotion ? <RainEffect count={240} enabled={heroVisible} /> : null}
+      {night && !reducedMotion ? <RainEffect count={240} enabled={heroVisible} onGlass /> : null}
       <EffectComposer multisampling={8}>
         <Bloom intensity={preset.postProcessing.bloomIntensity} luminanceThreshold={preset.postProcessing.bloomThreshold} luminanceSmoothing={preset.postProcessing.bloomSmoothing} mipmapBlur />
         <Vignette darkness={preset.postProcessing.vignetteDarkness} offset={0.1} />
@@ -695,18 +678,26 @@ function Scene({
 function HeroInterfaceOverlay({
   sceneReady,
   variant,
+  compactHotspots,
+  showScrollCue,
+  focusPresets,
   interactiveMode,
   activeFocusKey,
   isDefaultMode,
   onHotspotActivate,
+  onReturnOverview,
   onFreeExplore,
 }: {
   sceneReady: boolean;
   variant: HomepageSceneVariant;
+  compactHotspots: boolean;
+  showScrollCue: boolean;
+  focusPresets: Record<FocusKey, FocusPreset>;
   interactiveMode: boolean;
   activeFocusKey: FocusKey;
   isDefaultMode: boolean;
   onHotspotActivate: (key: FocusKey) => void;
+  onReturnOverview: () => void;
   onFreeExplore: () => void;
 }) {
   const isDay = variant === 'day';
@@ -714,37 +705,92 @@ function HeroInterfaceOverlay({
     ? ['DAY ROOM', 'CLEAR WINDOW', 'NOTES READY', 'LOW BLOOM']
     : ['ROOM ONLINE', 'RAIN 73%', 'POST ARCHIVE LINKED', 'BLOOM ACTIVE'];
 
+  const renderTone = (active: boolean) => (isDay
+    ? active
+      ? 'border-sky-500/75 bg-sky-100/88 text-sky-950 shadow-[0_0_20px_rgba(14,165,233,0.2)]'
+      : 'border-sky-500/32 bg-white/80 text-sky-950/82 hover:border-sky-500/60 hover:bg-sky-50/92 hover:text-sky-950'
+    : active
+      ? 'border-cyan-300/85 bg-cyan-200/22 text-cyan-50 shadow-[0_0_22px_rgba(34,211,238,0.26)]'
+      : 'border-cyan-200/42 bg-[#050611]/74 text-cyan-50/88 hover:border-cyan-200/75 hover:bg-cyan-200/14');
+
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
       <div className="absolute inset-0 transition-transform duration-700 ease-in-out" style={{ transform: isDefaultMode ? 'none' : 'translateX(-100%)' }}>
         <div className="cyberpunk-hero-atmosphere" />
         {!isDay ? <div className="cyberpunk-scanline" /> : null}
-        <div className={`absolute left-4 right-4 top-[14vh] max-w-5xl transition-all duration-700 md:left-10 lg:left-16 ${sceneReady ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'}`}>
-          <div className="mb-4 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65">
+        <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 ${sceneReady ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'}`}>
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65 md:mb-4">
             <span className="cyberpunk-kicker">{isDay ? 'NEON NOMAD / DAYLIGHT NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
             <span className="h-px w-10 bg-sky-500/40 dark:bg-cyan-300/40" />
             <span>{isDay ? 'SUNLIT SESSION' : '2147 RAIN SESSION'}</span>
           </div>
           <h1 className="cyberpunk-hero-title">
             <span className="block">{homepageSeoCopy.siteName}</span>
-            <span className="mt-4 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:text-xl">
+            <span className="mt-3 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:mt-4 md:text-xl">
               {homepageSeoCopy.heading}
             </span>
           </h1>
-          <p className="mt-4 max-w-xl text-sm leading-7 text-slate-700/78 dark:text-slate-200/74 md:text-base">
+          <p className="mt-3 max-w-xl text-sm leading-6 text-slate-700/78 dark:text-slate-200/74 md:mt-4 md:text-base md:leading-7">
             {selectStyleText(bannerCopy.subtitle, variant)}
           </p>
-          <div className="mt-6 flex flex-wrap gap-2">
+          <div className="mt-4 flex flex-wrap gap-2 md:mt-6">
             {statuses.map((status) => <span key={status} className="cyberpunk-status-chip">{status}</span>)}
           </div>
         </div>
       </div>
 
-      {!isDefaultMode ? (
+      {compactHotspots && sceneReady && !interactiveMode ? (
+        <nav
+          aria-label="房间分区导航"
+          data-mobile-hotspot-dock
+          className={`absolute left-3 right-3 z-20 mx-auto max-w-md transition-all duration-500 ${
+            showScrollCue ? 'bottom-20' : 'bottom-6'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {!isDefaultMode ? (
+              <button
+                type="button"
+                aria-label="返回全景"
+                onDoubleClick={(event) => event.stopPropagation()}
+                onClick={onReturnOverview}
+                className={`pointer-events-auto flex cursor-pointer items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.16em] backdrop-blur transition ${renderTone(false)}`}
+              >
+                <span className={`h-2 w-2 rounded-full ${isDay ? 'bg-sky-500/70' : 'bg-cyan-300/70'}`} />
+                <span>全景</span>
+              </button>
+            ) : null}
+            {FOCUS_KEYS.map((key) => {
+              const preset = focusPresets[key] ?? FOCUS_PRESETS[key];
+              if (!preset) return null;
+              const active = !isDefaultMode && activeFocusKey === key;
+              return (
+                <button
+                  key={key}
+                  data-room-hotspot={key}
+                  type="button"
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={() => onHotspotActivate(key)}
+                  className={`pointer-events-auto flex cursor-pointer items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.16em] backdrop-blur transition ${renderTone(active)}`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${
+                    active
+                      ? isDay ? 'bg-sky-600' : 'bg-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+                      : isDay ? 'bg-sky-500/65' : 'bg-cyan-200/80 shadow-[0_0_10px_rgba(34,211,238,0.75)]'
+                  }`} />
+                  <span>{preset.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      ) : null}
+
+      {!compactHotspots && !isDefaultMode ? (
         <div className={`absolute bottom-24 right-4 z-20 w-40 transition-all duration-500 md:bottom-auto md:right-8 md:top-1/2 md:-translate-y-1/2 ${sceneReady ? 'translate-x-0 opacity-100' : 'translate-x-4 opacity-0'}`}>
           <div className="mb-2 border border-cyan-300/25 bg-white/42 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-sky-950/62 backdrop-blur dark:bg-[#050611]/72 dark:text-cyan-100/72">热点区</div>
           <div className="flex flex-col gap-2">
-            {(Object.keys(FOCUS_PRESETS) as Array<Exclude<FocusKey, 'default'>>).map((key) => {
+            {FOCUS_KEYS.map((key) => {
               const active = !interactiveMode && activeFocusKey === key;
               const tone = isDay
                 ? active
@@ -754,7 +800,7 @@ function HeroInterfaceOverlay({
                   ? 'border-cyan-300/80 bg-cyan-200/20 text-cyan-50 shadow-[0_0_24px_rgba(34,211,238,0.24)]'
                   : 'border-white/18 bg-[#050611]/50 text-slate-100/76 hover:border-cyan-300/55 hover:text-cyan-50';
               return (
-                <button key={key} type="button" onDoubleClick={(event) => event.stopPropagation()} onClick={() => onHotspotActivate(key)} className={`pointer-events-auto flex cursor-pointer items-center justify-between gap-2 border px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] backdrop-blur transition ${tone}`}>
+                <button key={key} data-room-hotspot={key} type="button" onDoubleClick={(event) => event.stopPropagation()} onClick={() => onHotspotActivate(key)} className={`pointer-events-auto flex cursor-pointer items-center justify-between gap-2 border px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] backdrop-blur transition ${tone}`}>
                   <span>{FOCUS_PRESETS[key].label}</span>
                   <span className={`h-1.5 w-1.5 rounded-full ${active ? isDay ? 'bg-sky-600' : 'bg-cyan-200' : isDay ? 'bg-sky-400/45' : 'bg-white/45'}`} />
                 </button>
@@ -763,6 +809,10 @@ function HeroInterfaceOverlay({
             <button type="button" onDoubleClick={(event) => event.stopPropagation()} onClick={onFreeExplore} className={`pointer-events-auto flex cursor-pointer items-center justify-between gap-2 border px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] backdrop-blur transition ${interactiveMode ? isDay ? 'border-sky-500/70 bg-sky-100/82 text-sky-950' : 'border-cyan-300/80 bg-cyan-200/20 text-cyan-50' : isDay ? 'border-sky-500/24 bg-white/72 text-sky-950/72 hover:border-sky-500/55' : 'border-white/18 bg-[#050611]/50 text-slate-100/76 hover:border-cyan-300/55'}`}>
               <span>自由探索</span>
               <span className={`h-1.5 w-1.5 rounded-full ${interactiveMode ? isDay ? 'bg-sky-600' : 'bg-cyan-200' : isDay ? 'bg-sky-400/45' : 'bg-white/45'}`} />
+            </button>
+            <button type="button" onDoubleClick={(event) => event.stopPropagation()} onClick={onReturnOverview} className={`pointer-events-auto flex cursor-pointer items-center justify-between gap-2 border px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] backdrop-blur transition ${isDay ? 'border-sky-500/24 bg-white/72 text-sky-950/72 hover:border-sky-500/55 hover:text-sky-950' : 'border-white/18 bg-[#050611]/50 text-slate-100/76 hover:border-cyan-300/55 hover:text-cyan-50'}`}>
+              <span>返回全景</span>
+              <span className={`h-1.5 w-1.5 rounded-full ${isDay ? 'bg-sky-400/45' : 'bg-white/45'}`} />
             </button>
           </div>
         </div>
@@ -777,12 +827,29 @@ function HeroInterfaceOverlay({
   );
 }
 
-export default function LoadedSceneBanner({ variant = 'night', posts = [], collections = [] }: {
+export interface LoadedSceneBannerProps {
   variant?: HomepageSceneVariant;
   posts?: Post[];
   collections?: BookshelfCollection[];
-}) {
+  showScrollCue?: boolean;
+  topToolbar?: ReactNode;
+}
+
+export default function LoadedSceneBanner({
+  variant: requested = 'night',
+  posts = [],
+  collections = [],
+  showScrollCue = true,
+  topToolbar,
+}: LoadedSceneBannerProps) {
+  const pilot = useRoomPilot(requested);
+  const variant = pilot?.variant ?? requested;
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [viewport, setViewport] = useState<{ width: number; height: number }>(() => (
+    typeof window === 'undefined'
+      ? { width: 1280, height: 800 }
+      : { width: window.innerWidth, height: window.innerHeight }
+  ));
   const [sceneReady, setSceneReady] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [articleIndex, setArticleIndex] = useState(0);
@@ -792,6 +859,16 @@ export default function LoadedSceneBanner({ variant = 'night', posts = [], colle
   const [focusPresets, setFocusPresets] = useState<Record<FocusKey, FocusPreset>>({ default: DEFAULT_FOCUS } as Record<FocusKey, FocusPreset>);
   const { commits, deployHistory } = useSceneActivityData();
   const screenData = useMonitorScreenData(posts, commits, deployHistory);
+  const compactHotspots = shouldUseCompactHotspotDock(viewport.width, viewport.height);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    };
+    syncViewport();
+    window.addEventListener('resize', syncViewport, { passive: true });
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -850,8 +927,9 @@ export default function LoadedSceneBanner({ variant = 'night', posts = [], colle
       returnToOverview();
       return;
     }
+    if (compactHotspots) return;
     enterFreeExplore();
-  }, [enterFreeExplore, interactive, returnToOverview]);
+  }, [compactHotspots, enterFreeExplore, interactive, returnToOverview]);
 
   const isDefaultMode = !interactive && activeFocus === 'default';
 
@@ -892,15 +970,18 @@ export default function LoadedSceneBanner({ variant = 'night', posts = [], colle
   }, [reducedMotion]);
   const night = variant === 'night';
   const heroVisible = scrollProgress < 1.05;
+  const initialPose = resolveResponsiveCameraPose(DEFAULT_FOCUS, viewport.width, viewport.height);
 
   return (
     <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间">
       <div data-fps-canvas className="absolute inset-0 cursor-crosshair transition-opacity duration-1000" style={{ opacity: sceneReady ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary>
-          <Canvas camera={{ position: DEFAULT_FOCUS.position, fov: DEFAULT_FOCUS.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
+          <Canvas camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
             <Scene
+              pilot={pilot}
               variant={variant}
               reducedMotion={reducedMotion}
+              compactHotspots={compactHotspots}
               posts={posts}
               collections={collections}
               deployHistory={deployHistory}
@@ -919,6 +1000,12 @@ export default function LoadedSceneBanner({ variant = 'night', posts = [], colle
         </SceneErrorBoundary>
       </div>
 
+      {topToolbar ? (
+        <div className="pointer-events-auto absolute left-3 top-3 z-30 md:left-4 md:top-4">
+          {topToolbar}
+        </div>
+      ) : null}
+
       {sceneReady ? (
         <div className="pointer-events-none absolute right-4 top-4 z-20 font-mono text-[11px] tabular-nums">
           <span className={`inline-block rounded border px-2 py-0.5 ${
@@ -934,20 +1021,24 @@ export default function LoadedSceneBanner({ variant = 'night', posts = [], colle
       <HeroInterfaceOverlay
         sceneReady={sceneReady}
         variant={variant}
+        compactHotspots={compactHotspots}
+        showScrollCue={showScrollCue}
+        focusPresets={focusPresets}
         interactiveMode={interactive}
         activeFocusKey={activeFocus}
         isDefaultMode={isDefaultMode}
         onHotspotActivate={handleFocusSelect}
+        onReturnOverview={returnToOverview}
         onFreeExplore={enterFreeExplore}
       />
 
-      <button type="button" onClick={scrollToPosts} className={`absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 cursor-pointer flex-col items-center gap-2 bg-transparent text-center transition-colors ${night ? 'text-cyan-100/65 hover:text-cyan-50' : 'text-sky-950/60 hover:text-sky-950'}`} aria-label="查看文章列表">
-        <span className="font-mono text-[10px] uppercase tracking-[0.36em]">logs</span>
-        <DownOutlined className={reducedMotion ? 'text-3xl' : 'animate-bounce text-3xl'} />
-      </button>
+      {showScrollCue ? (
+        <button type="button" onClick={scrollToPosts} className={`absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 cursor-pointer flex-col items-center gap-2 bg-transparent text-center transition-colors ${night ? 'text-cyan-100/65 hover:text-cyan-50' : 'text-sky-950/60 hover:text-sky-950'}`} aria-label="查看文章列表">
+          <span className="font-mono text-[10px] uppercase tracking-[0.36em]">logs</span>
+          <DownOutlined className={reducedMotion ? 'text-3xl' : 'animate-bounce text-3xl'} />
+        </button>
+      ) : null}
       <div data-scene-scroll-fade className={`pointer-events-none absolute inset-0 z-30 ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} style={{ opacity: Math.min(scrollProgress * 1.65, 1) }} />
     </section>
   );
 }
-
-useGLTF.preload(MODEL_URL);

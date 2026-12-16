@@ -46,6 +46,7 @@ next-env.d.ts
 !/.agents/
 !/.agents/skills/
 !/.agents/skills/**
+/.agents/skills/**/node_modules/
 /.agents/CLAUDE_BRIDGE.md
 /.agents/claude-sync-manifest.json
 /.codex/agents/*.toml
@@ -81,3 +82,9 @@ public/version.json
 .isr-cache/
 .secret
 nextjs-page-audit
+
+# 首页房间样板的预览渲染、试烘、中间导出与浏览器记录，可由 scripts/blender 重新生成
+/assets/blender/room-pilot/*.png
+/assets/blender/room-pilot/*.exr
+/assets/blender/room-pilot/geometry.glb
+/assets/blender/room-pilot/browser/

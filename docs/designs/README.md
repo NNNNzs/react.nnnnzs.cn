@@ -24,6 +24,7 @@ docs/designs/
 │   └── analytics-system-design.md # 统计系统设计
 ├── homepage/                    # 首页与风格
 │   ├── homepage-3d-day-night.md         # 首页 3D 昼夜双主题
+│   ├── room-visual-quality.md          # 房间美术与昼夜光照需求
 │   ├── cyberpunk-homepage-room-layout.md # 首页 3D 房间布局规范
 │   └── day-night-style-system.md        # 站点级昼夜风格语义系统
 ├── infra/                       # 基础设施
@@ -96,6 +97,7 @@ docs/designs/
 |------|------|------|
 | [站点级昼夜风格语义系统](homepage/day-night-style-system.md) | 日间温和文艺、夜间赛博朋克的全站视觉、文案和 `/chat` 回答风格语义系统 | 📋 计划中 |
 | [首页 3D 昼夜双主题](homepage/homepage-3d-day-night.md) | 同一 3D 房间的日间文艺、夜间赛博朋克主题，以及文章列表衔接方向 | 🔄 进行中 |
+| [首页 3D 房间美术与昼夜光照需求](homepage/room-visual-quality.md) | 现有布局与交互约束、分区建模、材质、双光照和实机验收依据 | [计划索引](../plans/README.md) |
 | [首页 3D 房间布局规范](homepage/cyberpunk-homepage-room-layout.md) | 三视图原型与家具空间关系基准 | 🔄 进行中 |
 
 ### 基础设施

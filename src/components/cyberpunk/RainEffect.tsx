@@ -10,6 +10,7 @@
 import { useRef, useMemo, useEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { ROOM, WINDOW } from './room/shared';
 
 const DEFAULT_COUNT = 300;
 const WINDOW_WIDTH = 4.5;
@@ -21,7 +22,11 @@ function randomUnit(seed: number) {
   return x - Math.floor(x);
 }
 
-export default function RainEffect({ count = DEFAULT_COUNT, enabled = true }: { count?: number; enabled?: boolean }) {
+export default function RainEffect({ count = DEFAULT_COUNT, enabled = true, onGlass = false }: {
+  count?: number; enabled?: boolean; onGlass?: boolean;
+}) {
+  const width = onGlass ? WINDOW.width - .12 : WINDOW_WIDTH;
+  const height = onGlass ? WINDOW.height - .12 : WINDOW_HEIGHT;
   const pointsRef = useRef<THREE.Points>(null);
   const resetNonceRef = useRef(0);
 
@@ -32,8 +37,8 @@ export default function RainEffect({ count = DEFAULT_COUNT, enabled = true }: { 
     const isStreak = new Uint8Array(count);
 
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (randomUnit(i + 1) - 0.5) * WINDOW_WIDTH;
-      positions[i * 3 + 1] = randomUnit(i + 101) * WINDOW_HEIGHT;
+      positions[i * 3] = (randomUnit(i + 1) - 0.5) * width;
+      positions[i * 3 + 1] = (randomUnit(i + 101) - (onGlass ? .5 : 0)) * height;
       positions[i * 3 + 2] = 0;
 
       velocities[i] = 0.015 + randomUnit(i + 201) * 0.035;
@@ -54,7 +59,7 @@ export default function RainEffect({ count = DEFAULT_COUNT, enabled = true }: { 
     geo.setAttribute('size', sizeAttribute);
 
     return { velocities, isStreak, posAttribute, geometry: geo };
-  }, [count]);
+  }, [count, height, onGlass, width]);
 
   const rainTexture = useMemo(() => {
     const canvas = document.createElement('canvas');
@@ -84,6 +89,8 @@ export default function RainEffect({ count = DEFAULT_COUNT, enabled = true }: { 
     return texture;
   }, []);
 
+  useEffect(() => () => rainTexture.dispose(), [rainTexture]);
+
   useEffect(() => {
     if (pointsRef.current) {
       pointsRef.current.visible = enabled;
@@ -105,10 +112,10 @@ export default function RainEffect({ count = DEFAULT_COUNT, enabled = true }: { 
         posArray[i * 3] *= 0.999;
       }
 
-      if (posArray[i * 3 + 1] < -WINDOW_HEIGHT / 2) {
+      if (posArray[i * 3 + 1] < -height / 2) {
         const seed = i + nonce * 17;
-        posArray[i * 3] = (randomUnit(seed) - 0.5) * WINDOW_WIDTH;
-        posArray[i * 3 + 1] = WINDOW_HEIGHT / 2 + randomUnit(seed + 100) * 0.5;
+        posArray[i * 3] = (randomUnit(seed) - 0.5) * width;
+        posArray[i * 3 + 1] = height / 2 + (onGlass ? 0 : randomUnit(seed + 100) * 0.5);
         velocities[i] = 0.015 + randomUnit(seed + 200) * 0.035;
         if (randomUnit(seed + 300) > 0.8) {
           isStreak[i] = 1;
@@ -123,7 +130,9 @@ export default function RainEffect({ count = DEFAULT_COUNT, enabled = true }: { 
   });
 
   return (
-    <points ref={pointsRef} position={WINDOW_POS} geometry={geometry}>
+    <points ref={pointsRef} position={onGlass
+      ? [WINDOW.centerX, WINDOW.bottomY + WINDOW.height / 2, -ROOM.depth / 2 + .025]
+      : WINDOW_POS} geometry={geometry}>
       <pointsMaterial
         map={rainTexture}
         size={0.05}
