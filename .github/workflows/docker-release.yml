@@ -159,7 +159,7 @@ jobs:
             ${{ env.IMAGE_NAME }}:latest
             ${{ env.IMAGE_NAME }}:${{ steps.version.outputs.VERSION }}
           cache-from: type=gha,scope=release-build
-          cache-to: type=gha,scope=release-build,mode=max
+          cache-to: type=gha,scope=release-build,mode=min
           build-args: |
             VERSION=${{ steps.version.outputs.VERSION }}
             BUILD_DATE=${{ steps.version.outputs.BUILD_DATE }}
@@ -168,6 +168,12 @@ jobs:
             REDIS_HOST=${{ secrets.REDIS_HOST }}
             REDIS_PORT=${{ secrets.REDIS_PORT }}
             REDIS_DB=${{ secrets.REDIS_DB }}
+
+      - name: 预热 docker-proxy 缓存
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: python3 scripts/deploy/prewarm_docker_proxy.py
 
       - name: 汇总构建耗时和产物体积
         continue-on-error: true

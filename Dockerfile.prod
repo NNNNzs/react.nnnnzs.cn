@@ -38,10 +38,7 @@ COPY --from=deps /app/node_modules ./node_modules
 # 复制所有项目文件
 COPY . .
 
-# 构建参数（用于版本信息）
-ARG VERSION
-ARG BUILD_DATE
-ARG COMMIT_SHA
+# 构建参数（仅保留构建阶段实际需要的配置）
 # 数据库连接（构建时需要，用于 Prisma 和预渲染）
 ARG DATABASE_URL
 # Redis 配置（构建时预渲染页面会初始化 Redis 连接）
@@ -61,25 +58,16 @@ ENV REDIS_DB=${REDIS_DB}
 # 生成 Prisma Client（输出到自定义目录 src/generated/prisma-client）
 RUN pnpm prisma generate
 
-# 生成版本信息文件到 public 目录
-RUN mkdir -p public && \
-    echo "{\"version\":\"${VERSION}\",\"buildDate\":\"${BUILD_DATE}\",\"commitSha\":\"${COMMIT_SHA}\"}" > public/version.json && \
-    cat public/version.json
-
 # 预生成数量从系统配置读取
 RUN start=$(date +%s) && pnpm build && \
     echo "NEXT_BUILD_SECONDS=$(($(date +%s) - start))" && \
     echo "NEXT_STANDALONE_KIB=$(du -sk .next/standalone | cut -f1)" && \
     echo "NEXT_STATIC_KIB=$(du -sk .next/static | cut -f1)" && \
-    node -e "console.log('NEXT_ARTICLES=' + Object.keys(require('./.next/prerender-manifest.json').routes).filter(p => p.startsWith('/post/')).length)"
+    node -e "console.log('NEXT_ARTICLES=' + Object.keys(require('./.next/prerender-manifest.json').routes).filter(p => p.startsWith('/post/')).length)" && \
+    mv .next/standalone/node_modules /tmp/standalone-node_modules
 
 # ===== 阶段 3: 生产运行 =====
 FROM node:22-alpine AS runner
-
-# 重新声明 ARG，因为 ARG 只在当前阶段有效
-ARG VERSION
-ARG BUILD_DATE
-ARG COMMIT_SHA
 
 WORKDIR /app
 
@@ -98,14 +86,15 @@ ENV PORT=3000
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
-# 复制必要的文件 (Standalone 模式)
+# 按变更频率从低到高分层复制，最大化复用缓存层 (Standalone 模式)
+COPY --chown=nextjs:nodejs --from=builder /tmp/standalone-node_modules ./node_modules
 COPY --chown=nextjs:nodejs --from=builder /app/public ./public
-COPY --chown=nextjs:nodejs --from=builder /app/.next/standalone ./
-COPY --chown=nextjs:nodejs --from=builder /app/.next/static ./.next/static
 COPY --chown=nextjs:nodejs --from=builder /app/prisma ./prisma
-COPY --chown=nextjs:nodejs --from=builder /app/src/generated ./src/generated
 COPY --chown=nextjs:nodejs --from=builder /app/scripts/purge-cdn.mjs ./scripts/purge-cdn.mjs
 COPY --chown=nextjs:nodejs --from=builder /app/scripts/cache-after-deploy.cjs ./scripts/cache-after-deploy.cjs
+COPY --chown=nextjs:nodejs --from=builder /app/src/generated ./src/generated
+COPY --chown=nextjs:nodejs --from=builder /app/.next/static ./.next/static
+COPY --chown=nextjs:nodejs --from=builder /app/.next/standalone ./
 
 # 创建必要的目录结构并设置权限（在切换用户之前）
 # 确保 nextjs 用户有权限写入预渲染缓存
@@ -118,6 +107,15 @@ RUN mkdir -p logs .next/cache .next/server/app .isr-cache && \
 COPY docker-entrypoint-prod.sh /app/docker-entrypoint-prod.sh
 RUN chmod +x /app/docker-entrypoint-prod.sh && \
     chown nextjs:nodejs /app/docker-entrypoint-prod.sh
+
+# 版本参数放在最后，避免每次构建使前面的依赖与静态资源层缓存失效
+ARG VERSION
+ARG BUILD_DATE
+ARG COMMIT_SHA
+
+RUN echo "{\"version\":\"${VERSION}\",\"buildDate\":\"${BUILD_DATE}\",\"commitSha\":\"${COMMIT_SHA}\"}" > /app/public/version.json && \
+    chown nextjs:nodejs /app/public/version.json && \
+    cat /app/public/version.json
 
 # 切换到非 root 用户
 USER nextjs
