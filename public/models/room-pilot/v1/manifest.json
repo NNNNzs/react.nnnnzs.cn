@@ -1,18 +1,18 @@
 {
   "day": {
     "environment": {
-      "bytes": 96773,
+      "bytes": 97624,
       "file": "day-env.png",
-      "integrity": "sha256-FSw+Q/rVjDGC/WUloL1gGGLNl8rcBjkHanQpLC0+DsE=",
+      "integrity": "sha256-PDAJw7udenLms5CYqelFjQdvZ89ebX0mlC/c2K62Q4Q=",
       "size": [
         512,
         256
       ]
     },
     "light": {
-      "bytes": 2130696,
+      "bytes": 2147331,
       "file": "day-light.png",
-      "integrity": "sha256-rR+epiB/IOQ1Upqaz2Kv7Y75B9JhIcymR0RTeW3lMds=",
+      "integrity": "sha256-+eykkBW5ZcGUMezXTRwa7cFw8x9X2pMLahk2ojZSRRI=",
       "size": [
         2048,
         2048
@@ -24,24 +24,24 @@
   "environmentScale": 8,
   "flipY": false,
   "model": {
-    "bytes": 4110752,
+    "bytes": 4478088,
     "file": "room.glb",
-    "integrity": "sha256-V5OvDc6ZjifYN9mAHNO6lsCUPSqPaPJsuLJvg1Z0zSI="
+    "integrity": "sha256-YvgPxf7FBqiUKoSmVfxjT6a5YWug8bqaJiIqbntb9J0="
   },
   "night": {
     "environment": {
-      "bytes": 101387,
+      "bytes": 102081,
       "file": "night-env.png",
-      "integrity": "sha256-gjGQ/99PQalCpDUlNic7+e8SzYuFUwlmgENvWB/1PUc=",
+      "integrity": "sha256-Mjv7EaVyWT9p3x0RFKVDOBuNu6pN8NyrCSzg0ra9xE8=",
       "size": [
         512,
         256
       ]
     },
     "light": {
-      "bytes": 1881161,
+      "bytes": 1893093,
       "file": "night-light.png",
-      "integrity": "sha256-aGgSOU1fYx0vLLMp1MPUh8YDvcueqdNA0ERJvylaNsc=",
+      "integrity": "sha256-k5zITROjPX9t0k5LHVM+3yYDaNifEPc8m8uJuO61VC4=",
       "size": [
         2048,
         2048
@@ -82,6 +82,12 @@
     "desk_drawer_right_02": "Alloy",
     "desk_drawer_right_03": "Alloy",
     "desk_edge": "Honey",
+    "desk_figurine_codex": "IconBoxWhite",
+    "desk_figurine_codex_face": "IconFace_codex",
+    "desk_figurine_deepseek": "IconBoxWhite",
+    "desk_figurine_deepseek_face": "IconFace_deepseek",
+    "desk_figurine_hermes": "IconBoxWhite",
+    "desk_figurine_hermes_face": "IconFace_hermes",
     "desk_handle_left_01": "Satin",
     "desk_handle_left_02": "Satin",
     "desk_handle_left_03": "Satin",
@@ -156,6 +162,7 @@
     "mouse_mat": "Weave",
     "mouse_scroll": "Satin",
     "mug_handle": "M_Ceramic",
+    "mug_java_logo": "JavaLogo",
     "north_baseboard": "Alloy",
     "nw_cove": "Ink",
     "nw_floor": "Boards",
@@ -177,13 +184,13 @@
     "wheel_cap_05": "Satin"
   },
   "source": "Project Blender geometry and procedural textures, no external assets",
-  "sourceSha256": "7a5b9baecb871529ddcb8c5bd55362826f2023373ce6e279de9c1c5c7b5829c3",
+  "sourceSha256": "23602f25a28b3c451e9c00fc62c5e15798e8eb5ddfd490bb1b47de32753a0365",
   "stats": {
-    "coveredPixels": 2542899,
-    "nodes": 334,
+    "coveredPixels": 2546758,
+    "nodes": 341,
     "overlappingPixels": 0,
     "protected": 80,
-    "triangles": 41752
+    "triangles": 42362
   },
   "uvChannel": 1,
   "version": "v1"

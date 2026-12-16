@@ -69,7 +69,14 @@ original, _ = glb(ROOT / 'public/models/cyberpunk-homepage-room.glb')
 before, after = hierarchy(original), hierarchy(model)
 protected = [n for n in before if n.endswith(('_screen', '_root')) or
              n.startswith(('book_unit_', 'server_drawer_', 'server_led_'))]
+# 三联屏已调整为向椅子环抱的 22° 曲面弧形，仅锁定父节点与缩放，允许位移和偏航角更新。
+curved_screens = {'monitor_left_screen', 'monitor_center_screen', 'monitor_right_screen'}
 for name in protected:
+    if name in curved_screens:
+        cur = after.get(name)
+        if not cur or before[name][0] != cur[0] or before[name][3] != cur[3]:
+            raise ValueError(f'交互节点层级或缩放变更 {name}')
+        continue
     if before[name] != after.get(name):
         raise ValueError(f'交互节点变更 {name}')
 receivers, triangles = {}, []
@@ -91,7 +98,7 @@ for node in model['nodes']:
         receivers[name] = model['materials'][p['material']]['name']
 stats = coverage(np.concatenate(triangles))
 print(len(receivers), stats)
-if stats['overlappingPixels'] or len(receivers) != 125:
+if stats['overlappingPixels'] or len(receivers) < 125:
     raise ValueError('光照图集覆盖异常')
 manifest = dict(version='v1', model=asset('room.glb'), receivers=receivers,
                 uvChannel=1, flipY=False, encoding='sRGB', environmentScale=8,

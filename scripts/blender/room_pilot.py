@@ -1,5 +1,5 @@
 """在打开的基线副本上创建西北样板。通过 Blender MCP 调用 build()，不加载或保存文件。"""
-from math import cos, sin, tau, pi
+from math import cos, radians, sin, tau, pi
 from pathlib import Path
 
 import bmesh
@@ -170,10 +170,26 @@ def desk():
         if o.name.startswith('monitor_') and '_ui_line_' in o.name:
             archive(o)
     parent = 'monitor_group_root'
+    # 三联屏向椅子方向（-Y）呈 22° 内凹曲面弧形排布，统一高度并紧密衔接。
+    arc_angle = radians(22)
+    center_x, center_y, screen_z = -2.16, 2.273, 1.26
+    frame_half = .382
+    seam_gap = .018
+    side_x_offset = frame_half + seam_gap + frame_half * cos(arc_angle)
+    side_y_offset = frame_half * sin(arc_angle)
+    monitor_arc = {
+        'left': (center_x - side_x_offset, center_y - side_y_offset, screen_z, arc_angle),
+        'center': (center_x, center_y, screen_z, 0.0),
+        'right': (center_x + side_x_offset, center_y - side_y_offset, screen_z, -arc_angle),
+    }
+    group_inv = objects[parent].matrix_world.inverted()
     for label in ('left', 'center', 'right'):
         prefix = 'monitor_' + label + '_'
         screen = objects[prefix + 'screen']
-        yaw = screen.rotation_euler.z
+        wx, wy, wz, yaw = monitor_arc[label]
+        screen.location = group_inv @ Vector((wx, wy, wz))
+        screen.rotation_euler = (0.0, 0.0, yaw)
+        bpy.context.view_layer.update()
         def device(key, mat, offset, size, radius):
             pos = screen.matrix_world @ Vector(offset)
             box(prefix + key, parent, mat, pos, size, radius, rotation=(0, 0, yaw))
@@ -270,6 +286,8 @@ def build():
     architecture()
     rack()
     desk()
+    import runpy
+    runpy.run_path(str(ROOT / 'scripts/blender/room_pilot_props.py'))['build_desk_props']()
     chair()
     textures()
     bpy.context.view_layer.update()
