@@ -16,17 +16,30 @@ type Lighting = {
 type Model = { scene: THREE.Group; receivers: THREE.MeshStandardMaterial[]; fixture: THREE.MeshStandardMaterial };
 export type RoomPilot = Model & Lighting & { variant: HomepageSceneVariant };
 
-// 复用 Three.js 标准材质的法线、高光和环境反射，只替换静态漫反射。
+export interface PilotLightingOverrides {
+  directDiffuseMix?: number;
+  bakedScale?: number;
+}
+
+// 复用 Three.js 标准材质的法线、高光和环境反射，默认只替换静态漫反射；
+// 在太阳光照实验模式下可通过 uDirectDiffuseMix 叠加实时直射漫反射。
 // Cycles 输出白色漫反射面的出射亮度，Three.js 的 Lambert 项会再除以 π。
-function useBakedDiffuse(shader: Parameters<THREE.MeshStandardMaterial['onBeforeCompile']>[0]) {
-  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
+function attachBakedDiffuseShader(material: THREE.MeshStandardMaterial) {
+  const uniform = { value: 0 };
+  material.userData.directDiffuseMix = uniform;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uDirectDiffuseMix = uniform;
+    shader.fragmentShader = `uniform float uDirectDiffuseMix;\n${shader.fragmentShader}`;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
     #ifdef USE_LIGHTMAP
-      reflectedLight.directDiffuse = vec3(0.0);
+      reflectedLight.directDiffuse *= uDirectDiffuseMix;
       irradiance = lightMapIrradiance;
       iblIrradiance = vec3(0.0);
     #endif
     #include <lights_fragment_end>
   `);
+  };
+  material.customProgramCacheKey = () => 'room-pilot-diffuse-v2';
 }
 
 function prepareModel(scene: THREE.Group, config: Manifest): Model {
@@ -50,8 +63,7 @@ function prepareModel(scene: THREE.Group, config: Manifest): Model {
     let material = materials.get(source);
     if (!material) {
       material = source.clone();
-      material.onBeforeCompile = useBakedDiffuse;
-      material.customProgramCacheKey = () => 'room-pilot-diffuse-v1';
+      attachBakedDiffuseShader(material);
       materials.set(source, material);
     }
     mesh.material = material;
@@ -59,13 +71,17 @@ function prepareModel(scene: THREE.Group, config: Manifest): Model {
   return { scene, receivers: [...materials.values()], fixture: fixture.material };
 }
 
-export function applyPilotLighting(pilot: RoomPilot) {
+export function applyPilotLighting(pilot: RoomPilot, overrides?: PilotLightingOverrides) {
   const { receivers, fixture, light, environment, intensity, variant } = pilot;
+  const directDiffuseMix = overrides?.directDiffuseMix ?? 0;
+  const bakedScale = overrides?.bakedScale ?? 1;
   for (const material of receivers) {
     material.lightMap = light;
-    material.lightMapIntensity = intensity;
+    material.lightMapIntensity = intensity * bakedScale;
     material.envMap = environment;
     material.envMapIntensity = pilot.environmentScale;
+    const uniform = material.userData.directDiffuseMix as { value: number } | undefined;
+    if (uniform) uniform.value = directDiffuseMix;
     material.needsUpdate = true;
   }
   fixture.emissive.set('#20dfff');

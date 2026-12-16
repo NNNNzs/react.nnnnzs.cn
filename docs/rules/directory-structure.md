@@ -241,10 +241,12 @@ ReAct Agent 的工具定义按“共享能力、请求级上下文、Agent 能�
 ```txt
 src/components/cyberpunk/
 ├── Homepage3DBanner.tsx    # 首页 3D 入口
-├── RoomScenePreview.tsx    # 独立路由 (/preview/room) 3D 昼夜预览容器
-├── LoadedSceneBanner.tsx   # 双光照 GLB 房间、镜头与热点共享组件
+├── RoomScenePreview.tsx    # 独立路由 (/preview/room) 3D 去遮罩预览与日光调试台
+├── LoadedSceneBanner.tsx   # 双光照 GLB 房间、东八区实时日光、镜头与热点共享组件
 ├── roomCamera.ts           # 响应式相机机位与竖屏热点布局计算
-├── roomPilot.ts            # 双光照 GLB 资源校验、加载与释放
+├── roomPilot.ts            # 双光照 GLB 资源校验、加载与实时直射光叠加控制
+├── sunLab.ts               # 南京 32°N 朝南窗实时太阳位置、冬至↔春分赤纬与回退判定
+├── sunLab.test.ts          # 太阳高度角、冬至↔春分钳制、UTC+8 时钟与回退单测
 ├── CyberpunkBanner.tsx      # 程序化场景容器
 ├── CyberpunkLights.tsx      # 场景灯光与可见灯具
 ├── Room.tsx                 # 房间装配层

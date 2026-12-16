@@ -18,7 +18,9 @@ import RainEffect from './RainEffect';
 import SceneLights from './SceneLights';
 import WindowScene from './room/WindowScene';
 import { applyPilotLighting, useRoomPilot } from './roomPilot';
-import type { RoomPilot } from './roomPilot';
+import type { PilotLightingOverrides, RoomPilot } from './roomPilot';
+import { computeSolarState, createRealtimeSunConfig, shouldUseRealtimeSun } from './sunLab';
+import type { SunLabConfig } from './sunLab';
 import {
   DEFAULT_FOCUS,
   FOCUS_KEYS,
@@ -85,7 +87,12 @@ const NIGHT_MATERIAL_COLORS: Record<string, string> = {
   M_Plant_Dark: '#143e31',
 };
 
-function applySceneVariantMaterials(scene: THREE.Object3D, variant: HomepageSceneVariant, pilot: RoomPilot): () => void {
+function applySceneVariantMaterials(
+  scene: THREE.Object3D,
+  variant: HomepageSceneVariant,
+  pilot: RoomPilot,
+  lightingOverrides?: PilotLightingOverrides,
+): () => void {
   const materials = new Set<THREE.MeshStandardMaterial>();
   scene.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
@@ -117,7 +124,7 @@ function applySceneVariantMaterials(scene: THREE.Object3D, variant: HomepageScen
     }
     material.needsUpdate = true;
   });
-  applyPilotLighting(pilot);
+  applyPilotLighting(pilot, lightingOverrides);
 
   return () => snapshots.forEach((snapshot) => {
     snapshot.material.color.copy(snapshot.color);
@@ -159,6 +166,8 @@ function collectFocusPresets(scene: THREE.Object3D): Record<FocusKey, FocusPrese
 
 interface SceneModelProps {
   variant: HomepageSceneVariant;
+  sunLab?: SunLabConfig;
+  realtimeSunActive: boolean;
   posts: Post[];
   collections: BookshelfCollection[];
   deployHistory: ReturnType<typeof useSceneActivityData>['deployHistory'];
@@ -168,7 +177,7 @@ interface SceneModelProps {
 }
 
 function SceneModel({
-  scene, pilot, variant, posts, collections, deployHistory, screenData, articleIndex, onFocusReady,
+  scene, pilot, variant, sunLab, realtimeSunActive, posts, collections, deployHistory, screenData, articleIndex, onFocusReady,
 }: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot }) {
   const size = useThree((state) => state.size);
   const compactCards = shouldUseCompactHotspotDock(size.width, size.height);
@@ -215,7 +224,22 @@ function SceneModel({
     return () => hiddenArchitecture.forEach((object) => { object.visible = true; });
   }, [scene]);
 
-  useLayoutEffect(() => applySceneVariantMaterials(scene, variant, pilot), [scene, variant, pilot]);
+  const bakedAmbientScale = sunLab?.bakedAmbientScale ?? 1;
+
+  useEffect(() => {
+    scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.castShadow = realtimeSunActive && !object.name.startsWith('article_terminal_ui_');
+      object.receiveShadow = true;
+    });
+  }, [scene, realtimeSunActive]);
+
+  useLayoutEffect(() => {
+    const overrides = realtimeSunActive
+      ? { directDiffuseMix: 1, bakedScale: bakedAmbientScale }
+      : undefined;
+    return applySceneVariantMaterials(scene, variant, pilot, overrides);
+  }, [scene, variant, pilot, realtimeSunActive, bakedAmbientScale]);
 
   useLayoutEffect(() => {
     const restorers: Array<() => void> = [];
@@ -556,18 +580,80 @@ function SceneHotspots({ presets, onSelect }: { presets: Record<FocusKey, FocusP
   );
 }
 
-function RoomEnvelope({ variant }: { variant: HomepageSceneVariant }) {
+function RoomEnvelope({
+  variant,
+  sunLab,
+  realtimeSunActive,
+}: {
+  variant: HomepageSceneVariant;
+  sunLab?: SunLabConfig;
+  realtimeSunActive: boolean;
+}) {
   const wallColor = variant === 'day' ? '#f1f5f9' : '#171d29';
+  const castShadows = realtimeSunActive;
+  const showRoof = realtimeSunActive && Boolean(sunLab?.showRoof);
+  const showSouthWall = realtimeSunActive && Boolean(sunLab?.showSouthWall);
   return (
     <>
-      <mesh position={[-3.6, 2.425, 0]} rotation={[0, Math.PI / 2, 0]}>
+      <mesh position={[-3.6, 2.425, 0]} rotation={[0, Math.PI / 2, 0]} castShadow={castShadows} receiveShadow={castShadows}>
         <planeGeometry args={[7.3, 4.85]} />
-        <meshStandardMaterial color={wallColor} roughness={0.9} />
+        <meshStandardMaterial color={wallColor} roughness={0.9} shadowSide={THREE.DoubleSide} />
       </mesh>
-      <mesh position={[3.6, 2.425, 0]} rotation={[0, -Math.PI / 2, 0]}>
+      <mesh position={[3.6, 2.425, 0]} rotation={[0, -Math.PI / 2, 0]} castShadow={castShadows} receiveShadow={castShadows}>
         <planeGeometry args={[7.3, 4.85]} />
-        <meshStandardMaterial color={wallColor} roughness={0.9} />
+        <meshStandardMaterial color={wallColor} roughness={0.9} shadowSide={THREE.DoubleSide} />
       </mesh>
+      {showSouthWall ? (
+        <mesh position={[0, 2.425, 3.65]} rotation={[0, Math.PI, 0]} castShadow={castShadows} receiveShadow={castShadows}>
+          <planeGeometry args={[7.4, 4.85]} />
+          <meshStandardMaterial color={wallColor} roughness={0.9} shadowSide={THREE.DoubleSide} />
+        </mesh>
+      ) : null}
+      {showRoof ? (
+        <mesh position={[0, 4.85, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow={castShadows} receiveShadow={castShadows}>
+          <planeGeometry args={[7.4, 7.4]} />
+          <meshStandardMaterial color={wallColor} roughness={0.92} shadowSide={THREE.DoubleSide} />
+        </mesh>
+      ) : null}
+    </>
+  );
+}
+
+function SunLabLights({ config }: { config: SunLabConfig }) {
+  const lightRef = useRef<THREE.DirectionalLight>(null);
+  const targetRef = useRef<THREE.Object3D>(null);
+  const solar = useMemo(() => computeSolarState(config), [config]);
+
+  useEffect(() => {
+    if (!lightRef.current || !targetRef.current) return;
+    lightRef.current.target = targetRef.current;
+    lightRef.current.target.updateMatrixWorld();
+  }, [solar.position]);
+
+  return (
+    <>
+      <object3D ref={targetRef} position={[0, 1.1, 0]} />
+      <hemisphereLight
+        color={solar.aboveHorizon ? '#c8e0ff' : '#31446b'}
+        groundColor="#3d332c"
+        intensity={solar.aboveHorizon ? 0.32 : 0.12}
+      />
+      <directionalLight
+        ref={lightRef}
+        position={solar.position}
+        color={solar.sunColor}
+        intensity={solar.effectiveIntensity}
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.028}
+        shadow-camera-left={-5.5}
+        shadow-camera-right={5.5}
+        shadow-camera-top={5.5}
+        shadow-camera-bottom={-5.5}
+        shadow-camera-near={1}
+        shadow-camera-far={30}
+      />
     </>
   );
 }
@@ -605,6 +691,8 @@ function LoadedSceneFillLights({ variant }: { variant: HomepageSceneVariant }) {
 function Scene({
   pilot,
   variant,
+  sunLab,
+  realtimeSunActive,
   reducedMotion,
   compactHotspots,
   posts,
@@ -623,6 +711,8 @@ function Scene({
 }: {
   pilot: RoomPilot | null | undefined;
   variant: HomepageSceneVariant;
+  sunLab?: SunLabConfig;
+  realtimeSunActive: boolean;
   reducedMotion: boolean;
   compactHotspots: boolean;
   posts: Post[];
@@ -641,16 +731,22 @@ function Scene({
 }) {
   const night = variant === 'night';
   const preset = HOMEPAGE_THEME_PRESETS[variant];
-  const modelProps = { variant, posts, collections, deployHistory, screenData, articleIndex, onFocusReady };
+  const modelProps = { variant, sunLab, realtimeSunActive, posts, collections, deployHistory, screenData, articleIndex, onFocusReady };
 
   return (
     <>
       <color attach="background" args={[preset.background]} />
       <fog attach="fog" args={[preset.scene.fogColor, preset.scene.fogNear, preset.scene.fogFar]} />
       <RendererTuning variant={variant} />
-      <SceneLights variant={variant} />
-      <LoadedSceneFillLights variant={variant} />
-      <RoomEnvelope variant={variant} />
+      {realtimeSunActive && sunLab ? (
+        <SunLabLights config={sunLab} />
+      ) : (
+        <>
+          <SceneLights variant={variant} />
+          <LoadedSceneFillLights variant={variant} />
+        </>
+      )}
+      <RoomEnvelope variant={variant} sunLab={sunLab} realtimeSunActive={realtimeSunActive} />
       <WindowScene variant={variant} modelFrame />
       <Suspense fallback={<LoadingModel variant={variant} />}>
         {pilot === undefined ? (
@@ -678,6 +774,7 @@ function Scene({
 function HeroInterfaceOverlay({
   sceneReady,
   variant,
+  hideHeroText,
   compactHotspots,
   showScrollCue,
   focusPresets,
@@ -690,6 +787,7 @@ function HeroInterfaceOverlay({
 }: {
   sceneReady: boolean;
   variant: HomepageSceneVariant;
+  hideHeroText: boolean;
   compactHotspots: boolean;
   showScrollCue: boolean;
   focusPresets: Record<FocusKey, FocusPreset>;
@@ -715,29 +813,31 @@ function HeroInterfaceOverlay({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-      <div className="absolute inset-0 transition-transform duration-700 ease-in-out" style={{ transform: isDefaultMode ? 'none' : 'translateX(-100%)' }}>
-        <div className="cyberpunk-hero-atmosphere" />
-        {!isDay ? <div className="cyberpunk-scanline" /> : null}
-        <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 ${sceneReady ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'}`}>
-          <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65 md:mb-4">
-            <span className="cyberpunk-kicker">{isDay ? 'NEON NOMAD / DAYLIGHT NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
-            <span className="h-px w-10 bg-sky-500/40 dark:bg-cyan-300/40" />
-            <span>{isDay ? 'SUNLIT SESSION' : '2147 RAIN SESSION'}</span>
-          </div>
-          <h1 className="cyberpunk-hero-title">
-            <span className="block">{homepageSeoCopy.siteName}</span>
-            <span className="mt-3 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:mt-4 md:text-xl">
-              {homepageSeoCopy.heading}
-            </span>
-          </h1>
-          <p className="mt-3 max-w-xl text-sm leading-6 text-slate-700/78 dark:text-slate-200/74 md:mt-4 md:text-base md:leading-7">
-            {selectStyleText(bannerCopy.subtitle, variant)}
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2 md:mt-6">
-            {statuses.map((status) => <span key={status} className="cyberpunk-status-chip">{status}</span>)}
+      {!hideHeroText ? (
+        <div className="absolute inset-0 transition-transform duration-700 ease-in-out" style={{ transform: isDefaultMode ? 'none' : 'translateX(-100%)' }}>
+          <div className="cyberpunk-hero-atmosphere" />
+          {!isDay ? <div className="cyberpunk-scanline" /> : null}
+          <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 ${sceneReady ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'}`}>
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65 md:mb-4">
+              <span className="cyberpunk-kicker">{isDay ? 'NEON NOMAD / DAYLIGHT NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
+              <span className="h-px w-10 bg-sky-500/40 dark:bg-cyan-300/40" />
+              <span>{isDay ? 'SUNLIT SESSION' : '2147 RAIN SESSION'}</span>
+            </div>
+            <h1 className="cyberpunk-hero-title">
+              <span className="block">{homepageSeoCopy.siteName}</span>
+              <span className="mt-3 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:mt-4 md:text-xl">
+                {homepageSeoCopy.heading}
+              </span>
+            </h1>
+            <p className="mt-3 max-w-xl text-sm leading-6 text-slate-700/78 dark:text-slate-200/74 md:mt-4 md:text-base md:leading-7">
+              {selectStyleText(bannerCopy.subtitle, variant)}
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2 md:mt-6">
+              {statuses.map((status) => <span key={status} className="cyberpunk-status-chip">{status}</span>)}
+            </div>
           </div>
         </div>
-      </div>
+      ) : null}
 
       {compactHotspots && sceneReady && !interactiveMode ? (
         <nav
@@ -832,7 +932,12 @@ export interface LoadedSceneBannerProps {
   posts?: Post[];
   collections?: BookshelfCollection[];
   showScrollCue?: boolean;
+  hideHeroText?: boolean;
+  sunLab?: SunLabConfig;
+  /** 首页默认启用东八区实时日光及日间切换按钮（传入自定义 sunLab 时以 sunLab 为准） */
+  enableRealtimeSun?: boolean;
   topToolbar?: ReactNode;
+  overlayPanel?: ReactNode;
 }
 
 export default function LoadedSceneBanner({
@@ -840,10 +945,38 @@ export default function LoadedSceneBanner({
   posts = [],
   collections = [],
   showScrollCue = true,
+  hideHeroText = false,
+  sunLab,
+  enableRealtimeSun = true,
   topToolbar,
+  overlayPanel,
 }: LoadedSceneBannerProps) {
   const pilot = useRoomPilot(requested);
   const variant = pilot?.variant ?? requested;
+  const [realtimeSunEnabled, setRealtimeSunEnabled] = useState(true);
+  const [clockTick, setClockTick] = useState<Date>(() => new Date());
+
+  // 仅在使用内置东八区实时日光（首页）且日间模式开启时，每 30 秒刷新太阳位置
+  useEffect(() => {
+    if (sunLab || !enableRealtimeSun || variant !== 'day' || !realtimeSunEnabled) return;
+    setClockTick(new Date());
+    const timer = window.setInterval(() => {
+      setClockTick(new Date());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [sunLab, enableRealtimeSun, variant, realtimeSunEnabled]);
+
+  const effectiveSunLab = useMemo<SunLabConfig | undefined>(() => {
+    if (sunLab) return sunLab;
+    if (!enableRealtimeSun) return undefined;
+    return createRealtimeSunConfig(realtimeSunEnabled, clockTick);
+  }, [sunLab, enableRealtimeSun, realtimeSunEnabled, clockTick]);
+
+  const realtimeSunActive = useMemo(
+    () => shouldUseRealtimeSun(variant, effectiveSunLab),
+    [variant, effectiveSunLab],
+  );
+  const sunBelowHorizon = Boolean(effectiveSunLab?.enabled && variant === 'day' && !realtimeSunActive);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => (
     typeof window === 'undefined'
@@ -976,10 +1109,12 @@ export default function LoadedSceneBanner({
     <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间">
       <div data-fps-canvas className="absolute inset-0 cursor-crosshair transition-opacity duration-1000" style={{ opacity: sceneReady ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary>
-          <Canvas camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
+          <Canvas shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
             <Scene
               pilot={pilot}
               variant={variant}
+              sunLab={effectiveSunLab}
+              realtimeSunActive={realtimeSunActive}
               reducedMotion={reducedMotion}
               compactHotspots={compactHotspots}
               posts={posts}
@@ -1007,7 +1142,7 @@ export default function LoadedSceneBanner({
       ) : null}
 
       {sceneReady ? (
-        <div className="pointer-events-none absolute right-4 top-4 z-20 font-mono text-[11px] tabular-nums">
+        <div className="pointer-events-none absolute right-4 top-4 z-20 flex flex-col items-end gap-2 font-mono text-[11px] tabular-nums">
           <span className={`inline-block rounded border px-2 py-0.5 ${
             variant === 'day'
               ? 'border-sky-500/30 bg-sky-50/70 text-sky-800/80'
@@ -1015,12 +1150,41 @@ export default function LoadedSceneBanner({
           }`}>
             {fps} FPS
           </span>
+          {!sunLab && enableRealtimeSun && variant === 'day' ? (
+            <button
+              type="button"
+              data-realtime-sun-toggle
+              onDoubleClick={(event) => event.stopPropagation()}
+              onClick={() => setRealtimeSunEnabled((enabled) => !enabled)}
+              className={`pointer-events-auto flex cursor-pointer items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] backdrop-blur transition ${
+                realtimeSunEnabled
+                  ? 'border-amber-500/45 bg-white/82 text-sky-950 shadow-[0_4px_14px_rgba(245,158,11,0.14)] hover:bg-amber-50/90'
+                  : 'border-sky-500/30 bg-white/75 text-sky-900/72 hover:border-sky-500/55 hover:text-sky-950'
+              }`}
+            >
+              <span aria-hidden="true">{realtimeSunEnabled ? '☀' : '○'}</span>
+              <span>
+                {!realtimeSunEnabled
+                  ? '实时日光: 关'
+                  : sunBelowHorizon
+                    ? '实时日光: 日落后静光'
+                    : '实时日光: 开'}
+              </span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {overlayPanel ? (
+        <div className="pointer-events-auto absolute bottom-3 left-3 z-30 max-h-[calc(100vh-5rem)] overflow-y-auto md:bottom-4 md:left-4">
+          {overlayPanel}
         </div>
       ) : null}
 
       <HeroInterfaceOverlay
         sceneReady={sceneReady}
         variant={variant}
+        hideHeroText={hideHeroText}
         compactHotspots={compactHotspots}
         showScrollCue={showScrollCue}
         focusPresets={focusPresets}
