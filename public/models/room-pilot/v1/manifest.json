@@ -1,18 +1,18 @@
 {
   "day": {
     "environment": {
-      "bytes": 97624,
+      "bytes": 99005,
       "file": "day-env.png",
-      "integrity": "sha256-PDAJw7udenLms5CYqelFjQdvZ89ebX0mlC/c2K62Q4Q=",
+      "integrity": "sha256-mf/jtrSAVBUy6E5j1t0TBrm58zBcIzO7BbcUTbl1ezo=",
       "size": [
         512,
         256
       ]
     },
     "light": {
-      "bytes": 2147331,
+      "bytes": 2222273,
       "file": "day-light.png",
-      "integrity": "sha256-+eykkBW5ZcGUMezXTRwa7cFw8x9X2pMLahk2ojZSRRI=",
+      "integrity": "sha256-pqrik1pr4PW9D7CuoE3DJEIRWa/923CJtb5U3mazmek=",
       "size": [
         2048,
         2048
@@ -24,24 +24,24 @@
   "environmentScale": 8,
   "flipY": false,
   "model": {
-    "bytes": 4478088,
+    "bytes": 4525560,
     "file": "room.glb",
-    "integrity": "sha256-YvgPxf7FBqiUKoSmVfxjT6a5YWug8bqaJiIqbntb9J0="
+    "integrity": "sha256-/o8A0/8MHQPLWfc2wKg0xv4klZXcmOgY5C7OF6OIy74="
   },
   "night": {
     "environment": {
-      "bytes": 102081,
+      "bytes": 102592,
       "file": "night-env.png",
-      "integrity": "sha256-Mjv7EaVyWT9p3x0RFKVDOBuNu6pN8NyrCSzg0ra9xE8=",
+      "integrity": "sha256-YPTLvZlQCa3RcmXaghsER8/gCH/fVUWF+euBzPnRxFQ=",
       "size": [
         512,
         256
       ]
     },
     "light": {
-      "bytes": 1893093,
+      "bytes": 1927698,
       "file": "night-light.png",
-      "integrity": "sha256-k5zITROjPX9t0k5LHVM+3yYDaNifEPc8m8uJuO61VC4=",
+      "integrity": "sha256-3M774GbnUJo5V7ibbu4Jg40PZEItzh6gdAXs4qfr1+0=",
       "size": [
         2048,
         2048
@@ -177,6 +177,11 @@
     "seat_pan": "Graphite",
     "server_rack_shell": "Graphite",
     "spine_base": "Graphite",
+    "terminal_arm_cyan": "TerminalCyan",
+    "terminal_arm_gunmetal": "TerminalGunmetal",
+    "terminal_arm_obsidian": "TerminalObsidian",
+    "terminal_arm_red_lens": "TerminalRedLens",
+    "terminal_arm_titan": "TerminalTitan",
     "wheel_cap_01": "Satin",
     "wheel_cap_02": "Satin",
     "wheel_cap_03": "Satin",
@@ -184,13 +189,13 @@
     "wheel_cap_05": "Satin"
   },
   "source": "Project Blender geometry and procedural textures, no external assets",
-  "sourceSha256": "23602f25a28b3c451e9c00fc62c5e15798e8eb5ddfd490bb1b47de32753a0365",
+  "sourceSha256": "9b85ee752de1a5325599b46d13bdf302a4328dd2339c5447dfb333fd251449bb",
   "stats": {
-    "coveredPixels": 2546758,
-    "nodes": 341,
+    "coveredPixels": 2484834,
+    "nodes": 342,
     "overlappingPixels": 0,
     "protected": 80,
-    "triangles": 42362
+    "triangles": 43074
   },
   "uvChannel": 1,
   "version": "v1"

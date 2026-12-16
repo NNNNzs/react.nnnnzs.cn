@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEX_DIR = ROOT / 'assets/blender/room-pilot/textures'
 
 
-def _ensure_mat(name, hex_color, metallic=0.0, roughness=0.45):
+def _ensure_mat(name, hex_color, metallic=0.0, roughness=0.45, emission=None, emission_strength=0.0):
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     mat.use_nodes = True
     rgb = tuple((v / 255.0) ** 2.2 for v in bytes.fromhex(hex_color)) + (1.0,)
@@ -26,6 +26,10 @@ def _ensure_mat(name, hex_color, metallic=0.0, roughness=0.45):
     shader.inputs['Base Color'].default_value = rgb
     shader.inputs['Metallic'].default_value = metallic
     shader.inputs['Roughness'].default_value = roughness
+    if emission is not None:
+        em_rgb = tuple((v / 255.0) ** 2.2 for v in bytes.fromhex(emission)) + (1.0,)
+        shader.inputs['Emission Color'].default_value = em_rgb
+        shader.inputs['Emission Strength'].default_value = emission_strength
     return mat
 
 
@@ -242,6 +246,119 @@ def build_icon_box(slug, tex_filename, desk_z, x, y, yaw_deg):
     _link_obj(f'desk_figurine_{slug}_face', face_mesh, 'desk_root', mat_face, loc, rot)
 
 
+def _bm_add_box(bm, loc, size, rot=(0, 0, 0), bevel=0.0):
+    res = bmesh.ops.create_cube(bm, size=1.0)
+    verts = res['verts']
+    mat = Matrix.Translation(Vector(loc)) @ Euler(rot).to_matrix().to_4x4() @ Matrix.Diagonal((*size, 1.0))
+    bmesh.ops.transform(bm, matrix=mat, verts=verts)
+    if bevel > 0:
+        edges = list({e for v in verts for e in v.link_edges})
+        bmesh.ops.bevel(bm, geom=edges, offset=bevel, segments=2, affect='EDGES', clamp_overlap=True)
+
+
+def _bm_add_cyl(bm, loc, radius, depth, rot=(0, 0, 0), segs=24):
+    res = bmesh.ops.create_cone(
+        bm, cap_ends=True, cap_tris=False, segments=segs, radius1=radius, radius2=radius, depth=depth
+    )
+    verts = res['verts']
+    mat = Matrix.Translation(Vector(loc)) @ Euler(rot).to_matrix().to_4x4()
+    bmesh.ops.transform(bm, matrix=mat, verts=verts)
+    for f in {f for v in verts for f in v.link_faces}:
+        f.smooth = True
+
+
+def _bm_add_rod(bm, p1, p2, radius, segs=18):
+    v1, v2 = Vector(p1), Vector(p2)
+    diff = v2 - v1
+    mid = (v1 + v2) / 2
+    rot = diff.to_track_quat('Z', 'Y').to_euler()
+    _bm_add_cyl(bm, mid, radius, diff.length, rot=rot, segs=segs)
+
+
+def _finalize_world_bm(name, bm, parent_name, mat):
+    """将世界坐标构建的 bmesh 挂到父节点下，保留干净单层 UVMap 供光照图集打包。"""
+    uv = bm.loops.layers.uv.new('UVMap')
+    for f in bm.faces:
+        for loop in f.loops:
+            co = loop.vert.co
+            loop[uv].uv = (co.x * 2.0 + 0.5, co.z * 2.0 + 0.5)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    scene = bpy.context.scene
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.data.collections['PILOT_NW'].objects.link(obj)
+    obj.parent = scene.objects[parent_name]
+    obj.matrix_world = Matrix.Identity(4)
+    obj.data.materials.append(mat)
+    return obj
+
+
+def build_moss_terminal():
+    """方案 6：将原实心块状文章终端改造为精密双平行机械悬臂 + MOSS 红眼传感器终端。"""
+    scene = bpy.context.scene
+    for old_name in (
+        'article_terminal_base',
+        'article_terminal_neck',
+        'article_terminal_frame',
+        'article_terminal_status',
+    ):
+        old = scene.objects.get(old_name)
+        if old:
+            old.hide_render = old.hide_viewport = True
+            old['pilot_reference'] = True
+
+    mat_obsidian = _ensure_mat('TerminalObsidian', '191e26', metallic=0.48, roughness=0.30)
+    mat_gunmetal = _ensure_mat('TerminalGunmetal', '2c3440', metallic=0.72, roughness=0.34)
+    mat_titan = _ensure_mat('TerminalTitan', '8d98a6', metallic=0.82, roughness=0.28)
+    mat_cyan = _ensure_mat('TerminalCyan', '22e6ff', metallic=0.0, roughness=0.18, emission='22e6ff', emission_strength=0.65)
+    mat_red = _ensure_mat('TerminalRedLens', 'ff3344', metallic=0.1, roughness=0.15, emission='ff2a3a', emission_strength=0.85)
+
+    cx = -0.28
+    scr_loc = Vector((-0.28, -0.311, 1.06))
+    scr_rot = Euler((radians(-12), 0, 0))
+    scr_mat = Matrix.Translation(scr_loc) @ scr_rot.to_matrix().to_4x4()
+
+    j0 = Vector((cx, -0.10, 0.10))
+    j1 = Vector((cx, 0.14, 0.56))
+    j2 = scr_mat @ Vector((0, 0.088, -0.02))
+
+    # 1. 深空黑装甲件（切角底座下层 + 背部装甲壳 + 顶部 MOSS 传感器荚）
+    bm_obs = bmesh.new()
+    _bm_add_box(bm_obs, (cx, -0.18, 0.032), (0.42, 0.46, 0.064), bevel=0.012)
+    _bm_add_box(bm_obs, scr_mat @ Vector((0, 0.045, 0)), (0.48, 0.024, 0.50), rot=scr_rot, bevel=0.006)
+    _bm_add_box(bm_obs, scr_mat @ Vector((0, 0.014, 0.398)), (0.14, 0.042, 0.048), rot=scr_rot, bevel=0.006)
+    _finalize_world_bm('terminal_arm_obsidian', bm_obs, 'article_terminal_root', mat_obsidian)
+
+    # 2. 枪灰金属结构（底座上层 + 双平行机械悬臂连杆 + 切角屏幕窄框）
+    bm_gun = bmesh.new()
+    _bm_add_box(bm_gun, (cx, -0.18, 0.072), (0.28, 0.32, 0.026), bevel=0.006)
+    for sx in (-0.032, 0.032):
+        _bm_add_rod(bm_gun, j0 + Vector((sx, 0, 0)), j1 + Vector((sx, 0, 0)), 0.018)
+        _bm_add_rod(bm_gun, j1 + Vector((sx, 0, 0)), j2 + Vector((sx, 0, 0)), 0.016)
+    _bm_add_box(bm_gun, scr_mat @ Vector((0, 0.018, 0)), (0.655, 0.034, 0.745), rot=scr_rot, bevel=0.010)
+    _finalize_world_bm('terminal_arm_gunmetal', bm_gun, 'article_terminal_root', mat_gunmetal)
+
+    # 3. 钛银精密关节与液压副连杆 + 背部云台
+    bm_ti = bmesh.new()
+    _bm_add_cyl(bm_ti, j0, 0.055, 0.09, rot=(0, pi / 2, 0))
+    _bm_add_cyl(bm_ti, j1, 0.062, 0.11, rot=(0, pi / 2, 0))
+    _bm_add_cyl(bm_ti, j2, 0.046, 0.08, rot=(0, pi / 2, 0))
+    _bm_add_rod(bm_ti, j0 + Vector((0, -0.05, 0.02)), j1 + Vector((0, -0.05, -0.04)), 0.009)
+    _finalize_world_bm('terminal_arm_titan', bm_ti, 'article_terminal_root', mat_titan)
+
+    # 4. 青色光学状态灯（底座前缘光条 + 中肘圆盘青环）
+    bm_cy = bmesh.new()
+    _bm_add_box(bm_cy, (cx, -0.405, 0.035), (0.24, 0.008, 0.012), bevel=0.002)
+    _bm_add_cyl(bm_cy, j1, 0.032, 0.122, rot=(0, pi / 2, 0))
+    _finalize_world_bm('terminal_arm_cyan', bm_cy, 'article_terminal_root', mat_cyan)
+
+    # 5. 顶部 MOSS 红眼光学镜头
+    bm_red = bmesh.new()
+    _bm_add_cyl(bm_red, scr_mat @ Vector((0, -0.008, 0.398)), 0.013, 0.012, rot=(radians(78), 0, 0), segs=20)
+    _finalize_world_bm('terminal_arm_red_lens', bm_red, 'article_terminal_root', mat_red)
+
+
 def build_desk_props():
     desk_z = 0.835
     build_java_mug_logo()
@@ -249,3 +366,4 @@ def build_desk_props():
     build_icon_box('codex', 'codex.png', desk_z, x=-3.18, y=1.84, yaw_deg=18)
     build_icon_box('deepseek', 'deepseek.png', desk_z, x=-2.93, y=1.80, yaw_deg=11)
     build_icon_box('hermes', 'hermes.png', desk_z, x=-2.68, y=1.82, yaw_deg=4)
+    build_moss_terminal()
