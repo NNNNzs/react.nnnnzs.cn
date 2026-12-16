@@ -29,6 +29,9 @@ export const metadata: Metadata = {
   icons: {
     icon: "/favicon-light.png",
   },
+  other: {
+    "google-adsense-account": "ca-pub-6540786548340758",
+  },
 };
 export const experimental = {
   scrollRestoration: true,
