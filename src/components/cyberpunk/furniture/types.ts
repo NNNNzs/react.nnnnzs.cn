@@ -10,6 +10,12 @@ export interface DeployRecord {
   url?: string;
 }
 
+export interface BookshelfCollectionArticle {
+  id: number;
+  title: string;
+  path: string;
+}
+
 export interface BookshelfCollection {
   id: number;
   title: string;
@@ -18,6 +24,8 @@ export interface BookshelfCollection {
   cover?: string | null;
   background?: string | null;
   color?: string | null;
+  extends_json?: unknown;
+  articles?: BookshelfCollectionArticle[];
 }
 
 export interface ScreenTextLine {

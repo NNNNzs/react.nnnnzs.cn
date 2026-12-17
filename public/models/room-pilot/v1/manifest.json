@@ -24,9 +24,9 @@
   "environmentScale": 8,
   "flipY": false,
   "model": {
-    "bytes": 4525560,
+    "bytes": 8681344,
     "file": "room.glb",
-    "integrity": "sha256-/o8A0/8MHQPLWfc2wKg0xv4klZXcmOgY5C7OF6OIy74="
+    "integrity": "sha256-W5spb1Y8+IryY26pe2GplxPIWG0cqnnqEttxipcXR/w="
   },
   "night": {
     "environment": {
@@ -189,13 +189,13 @@
     "wheel_cap_05": "Satin"
   },
   "source": "Project Blender geometry and procedural textures, no external assets",
-  "sourceSha256": "9b85ee752de1a5325599b46d13bdf302a4328dd2339c5447dfb333fd251449bb",
+  "sourceSha256": "03d8dd05cbfb5d2ba3832e9f5d44222989f37e41f4308891825e13c7c22cfe86",
   "stats": {
     "coveredPixels": 2484834,
     "nodes": 342,
     "overlappingPixels": 0,
     "protected": 80,
-    "triangles": 43074
+    "triangles": 109806
   },
   "uvChannel": 1,
   "version": "v1"

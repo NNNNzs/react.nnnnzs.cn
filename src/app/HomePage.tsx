@@ -4,7 +4,7 @@
  */
 
 import { getPostList } from "@/services/post";
-import { getCollectionList } from "@/services/collection";
+import { getCollectionShowcaseList } from "@/services/collection";
 import { unstable_cache } from "next/cache";
 import type { Metadata } from "next";
 import HomePageContainer from "@/components/HomePageContainer";
@@ -82,13 +82,8 @@ const getCachedPosts = unstable_cache(
 
 const getCachedCollections = unstable_cache(
   async (): Promise<BookshelfCollection[]> => {
-    const result = await getCollectionList({
-      pageNum: 1,
-      pageSize: 20,
-      status: 1,
-      indexableOnly: true,
-    });
-    return result.record.map((c) => ({
+    const collections = await getCollectionShowcaseList(32, 20);
+    return collections.map((c) => ({
       id: c.id,
       title: c.title,
       slug: c.slug,
@@ -96,9 +91,15 @@ const getCachedCollections = unstable_cache(
       cover: c.cover,
       background: c.background,
       color: c.color,
+      extends_json: c.extends_json,
+      articles: c.articles.map((article) => ({
+        id: article.id,
+        title: article.title || "无标题文章",
+        path: article.path,
+      })),
     }));
   },
-  ['home', 'collection-list'],
+  ['home', 'collection-showcase-v2'],
   {
     revalidate: 3600,
     tags: ['collections'],

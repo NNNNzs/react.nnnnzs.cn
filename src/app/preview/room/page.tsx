@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import RoomScenePreview from '@/components/cyberpunk/RoomScenePreview';
 import type { BookshelfCollection } from '@/components/cyberpunk/furniture/types';
-import { getCollectionList } from '@/services/collection';
+import { getCollectionShowcaseList } from '@/services/collection';
 import { getPostList } from '@/services/post';
 import type { Post } from '@/types';
 
@@ -25,15 +25,10 @@ async function loadPreviewSceneData(): Promise<{
         hide: '0',
         seo_indexable: true,
       }),
-      getCollectionList({
-        pageNum: 1,
-        pageSize: 20,
-        status: 1,
-        indexableOnly: true,
-      }),
+      getCollectionShowcaseList(32, 20),
     ]);
 
-    const collections: BookshelfCollection[] = collectionResult.record.map((item) => ({
+    const collections: BookshelfCollection[] = collectionResult.map((item) => ({
       id: item.id,
       title: item.title,
       slug: item.slug,
@@ -41,6 +36,12 @@ async function loadPreviewSceneData(): Promise<{
       cover: item.cover,
       background: item.background,
       color: item.color,
+      extends_json: item.extends_json,
+      articles: item.articles.map((article) => ({
+        id: article.id,
+        title: article.title || '无标题文章',
+        path: article.path,
+      })),
     }));
 
     return {

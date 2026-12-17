@@ -3,15 +3,16 @@
 import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { DownOutlined } from '@ant-design/icons';
-import { Html, PointerLockControls } from '@react-three/drei';
+import { Html } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { bannerCopy, homepageSeoCopy } from '@/config/site-copy/home';
+import { resolveCollectionVisual } from '@/lib/collection-visual';
 import { selectStyleText } from '@/lib/site-style/copy';
 import type { Post } from '@/types';
-import type { BookshelfCollection } from './furniture/types';
+import type { BookshelfCollection, BookshelfCollectionArticle } from './furniture/types';
 import type { HomepageSceneVariant } from './theme';
 import { HOMEPAGE_THEME_PRESETS } from './theme';
 import RainEffect from './RainEffect';
@@ -173,23 +174,397 @@ interface SceneModelProps {
   deployHistory: ReturnType<typeof useSceneActivityData>['deployHistory'];
   screenData: ReturnType<typeof useMonitorScreenData>;
   articleIndex: number;
+  hoveredBookNode: string | null;
+  selectedBookNode: string | null;
+  onHoverBookNode: (name: string | null) => void;
+  onSelectBookNode: (name: string | null) => void;
+  hoveredServerNode: string | null;
+  selectedServerNode: string | null;
+  onHoverServerNode: (name: string | null) => void;
+  onSelectServerNode: (name: string | null) => void;
   onFocusReady: (presets: Record<FocusKey, FocusPreset>) => void;
 }
 
+interface InteractiveHitbox {
+  name: string;
+  center: [number, number, number];
+  size: [number, number, number];
+}
+
+// 书架 5 层（0=最底层, 4=最顶层），按文章数量从中间层向上下正态分布
+const SHELF_NORMAL_ORDER = [2, 3, 1, 4, 0] as const;
+// HUD 物理从上到下展示顺序（顶层 -> 上层 -> 中层 -> 下层 -> 底层）
+const SHELF_TOP_DOWN_ORDER = [4, 3, 2, 1, 0] as const;
+const SHELF_LABELS = ['L1 底层', 'L2 下层', 'L3 中层', 'L4 上层', 'L5 顶层'] as const;
+
+interface ShelfPlaneMetric {
+  shelfIndex: number;
+  topY: number;
+  frontX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+interface PlacedArticleBook {
+  id: string;
+  shelfIndex: number;
+  articleIndex: number;
+  collection: BookshelfCollection;
+  article: BookshelfCollectionArticle;
+  accentColor: string;
+  coverColor: string;
+  position: [number, number, number]; // [centerX, bottomY, centerZ]
+  size: [number, number, number];     // [depth, height, thickness]
+}
+
+interface ShelfBookend {
+  shelfIndex: number;
+  position: [number, number, number]; // [centerX, bottomY, centerZ]
+}
+
+function sortCollectionsForShelf(collections: BookshelfCollection[]): BookshelfCollection[] {
+  return [...collections].sort((a, b) => b.articleCount - a.articleCount);
+}
+
+function getCollectionForShelfIndex(
+  shelfIndex: number,
+  sortedCollections: BookshelfCollection[],
+): BookshelfCollection | undefined {
+  const rank = SHELF_NORMAL_ORDER.indexOf(shelfIndex as (typeof SHELF_NORMAL_ORDER)[number]);
+  return rank >= 0 ? sortedCollections[rank] : undefined;
+}
+
+function makeDynamicBookId(shelfIndex: number, articleIndex: number): string {
+  return `dyn_book_${shelfIndex}_${articleIndex}`;
+}
+
+function parseDynamicBookId(nodeId: string | null): { shelfIndex: number; articleIndex: number } | null {
+  if (!nodeId) return null;
+  const match = /^dyn_book_(\d)_(\d+)$/.exec(nodeId);
+  if (!match) return null;
+  return { shelfIndex: Number(match[1]), articleIndex: Number(match[2]) };
+}
+
+function resolveEffectiveArticles(collection: BookshelfCollection): BookshelfCollectionArticle[] {
+  if (collection.articles && collection.articles.length > 0) {
+    return collection.articles;
+  }
+  const fallbackCount = Math.max(0, Math.min(32, collection.articleCount || 0));
+  return Array.from({ length: fallbackCount }, (_, idx) => ({
+    id: collection.id * 100 + idx + 1,
+    title: `${collection.title} · 第 ${idx + 1} 篇`,
+    path: `/collections/${collection.slug}`,
+  }));
+}
+
+function deriveBookCoverColor(accentHex: string, seed: number): string {
+  const base = new THREE.Color();
+  try {
+    base.set(accentHex || '#22d3ee');
+  } catch {
+    base.set('#22d3ee');
+  }
+  const hsl = { h: 0, s: 0, l: 0 };
+  base.getHSL(hsl);
+  const hueShift = (((seed * 19) % 11) - 5) * 0.012;
+  const sat = THREE.MathUtils.clamp(hsl.s * 0.72 + 0.12, 0.22, 0.68);
+  const lightBase = 0.24 + ((seed * 29) % 7) * 0.028;
+  const out = new THREE.Color().setHSL((hsl.h + hueShift + 1) % 1, sat, lightBase);
+  return `#${out.getHexString()}`;
+}
+
+const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
+
+function DynamicArticleBookMesh({
+  book,
+  isActive,
+  isSelected,
+  onEnter,
+  onLeave,
+  onSelect,
+}: {
+  book: PlacedArticleBook;
+  isActive: boolean;
+  isSelected: boolean;
+  onEnter: (id: string) => void;
+  onLeave: (id: string) => void;
+  onSelect: (id: string) => void;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const [depth, height, thickness] = book.size;
+  const [cx, bottomY, cz] = book.position;
+  const centerY = bottomY + height * 0.5;
+
+  useFrame(() => {
+    if (!groupRef.current) return;
+    const targetX = cx + (isActive ? -0.18 : 0);
+    const targetRotY = isSelected ? -0.06 : 0;
+    groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, targetX, 0.14);
+    groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, targetRotY, 0.12);
+  });
+
+  const coverT = 0.0038;
+  const spineT = 0.0055;
+  const pageDepth = Math.max(0.12, depth - spineT - 0.0045);
+  const pageHeight = Math.max(0.16, height - 0.009);
+  const pageThickness = Math.max(0.014, thickness - coverT * 2.15);
+
+  return (
+    <>
+      {/* 视觉网格禁用 raycast，交互完全交给下方静止碰撞热区，避免抽出位移引发二次 pointerout/over 抖动 */}
+      <group ref={groupRef} position={[cx, centerY, cz]}>
+        {/* 圆润书脊 (-X 朝室内) */}
+        <mesh raycast={NOOP_RAYCAST} position={[-depth * 0.5 + spineT * 0.5, 0, 0]} castShadow receiveShadow>
+          <boxGeometry args={[spineT, height, thickness]} />
+          <meshStandardMaterial
+            color={book.coverColor}
+            roughness={0.58}
+            metalness={0.12}
+            emissive={book.accentColor}
+            emissiveIntensity={isActive ? 0.22 : 0.03}
+          />
+        </mesh>
+        {/* 左右硬壳封面与封底 */}
+        {([-1, 1] as const).map((sign) => (
+          <mesh
+            key={sign}
+            raycast={NOOP_RAYCAST}
+            position={[spineT * 0.4, 0, sign * (thickness * 0.5 - coverT * 0.5)]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[depth - spineT * 0.8, height, coverT]} />
+            <meshStandardMaterial color={book.coverColor} roughness={0.62} metalness={0.1} />
+          </mesh>
+        ))}
+        {/* 内缩高密度冷灰白内页 */}
+        <mesh raycast={NOOP_RAYCAST} position={[-depth * 0.5 + spineT + pageDepth * 0.5, 0, 0]} receiveShadow>
+          <boxGeometry args={[pageDepth, pageHeight, pageThickness]} />
+          <meshStandardMaterial color="#d8e0e8" roughness={0.78} metalness={0.05} />
+        </mesh>
+        {/* 书脊上下科技导光刻线（跟随合集主题色） */}
+        {([-0.36, 0.36] as const).map((ratio) => (
+          <mesh key={ratio} raycast={NOOP_RAYCAST} position={[-depth * 0.5 - 0.0006, height * ratio, 0]}>
+            <boxGeometry args={[0.0015, 0.0024, thickness * 0.72]} />
+            <meshStandardMaterial
+              color={book.accentColor}
+              emissive={book.accentColor}
+              emissiveIntensity={isActive ? 1.6 : 0.55}
+              roughness={0.25}
+              metalness={0.5}
+              toneMapped={false}
+            />
+          </mesh>
+        ))}
+      </group>
+      {/* 静止透明碰撞热区：覆盖抽出前后范围且绝不随书本位移 */}
+      <mesh
+        position={[cx - 0.08, centerY, cz]}
+        onPointerOver={(event) => {
+          event.stopPropagation();
+          onEnter(book.id);
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={(event) => {
+          event.stopPropagation();
+          onLeave(book.id);
+          document.body.style.cursor = 'default';
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelect(book.id);
+        }}
+      >
+        <boxGeometry args={[depth + 0.2, height + 0.02, thickness + 0.0025]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+    </>
+  );
+}
+
 function SceneModel({
-  scene, pilot, variant, sunLab, realtimeSunActive, posts, collections, deployHistory, screenData, articleIndex, onFocusReady,
+  scene, pilot, variant, sunLab, realtimeSunActive, posts, collections, deployHistory, screenData, articleIndex,
+  hoveredBookNode, selectedBookNode, onHoverBookNode, onSelectBookNode,
+  hoveredServerNode, selectedServerNode, onHoverServerNode, onSelectServerNode, onFocusReady,
 }: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot }) {
   const size = useThree((state) => state.size);
   const compactCards = shouldUseCompactHotspotDock(size.width, size.height);
   const deployRecords = useMemo(() => deployHistory ?? [], [deployHistory]);
-  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
-  const [selectedBook, setSelectedBook] = useState<string | null>(null);
-  const [selectedServer, setSelectedServer] = useState<string | null>(null);
+  const sortedCollections = useMemo(() => sortCollectionsForShelf(collections), [collections]);
+  const useDynamicBooks = sortedCollections.length > 0;
   const initialPositions = useRef(new Map<string, THREE.Vector3>());
+  const serverHoverTimerRef = useRef<number | null>(null);
+  const bookHoverTimerRef = useRef<number | null>(null);
   const textures = useMemo(
     () => createSceneContentTextures(screenData, posts, articleIndex, variant),
     [articleIndex, posts, screenData, variant],
   );
+
+  const { serverHitboxes, shelfMetrics } = useMemo<{
+    serverHitboxes: InteractiveHitbox[];
+    shelfMetrics: ShelfPlaneMetric[];
+  }>(() => {
+    scene.updateMatrixWorld(true);
+    const servers: InteractiveHitbox[] = [];
+    const shelves: ShelfPlaneMetric[] = [];
+    const box = new THREE.Box3();
+    const boxCenter = new THREE.Vector3();
+    const boxSize = new THREE.Vector3();
+
+    scene.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      if (/^server_drawer_\d{2}$/.test(object.name)) {
+        box.setFromObject(object);
+        if (!box.isEmpty()) {
+          box.getCenter(boxCenter);
+          box.getSize(boxSize);
+          servers.push({
+            name: object.name,
+            center: [boxCenter.x, boxCenter.y, boxCenter.z + 0.08],
+            size: [
+              Math.max(boxSize.x + 0.08, 0.56),
+              Math.max(boxSize.y * 1.45, 0.14),
+              Math.max(boxSize.z + 0.28, 0.44),
+            ],
+          });
+        }
+      }
+    });
+
+    for (let s = 0; s < 5; s += 1) {
+      const shelfObj = scene.getObjectByName(`bookshelf_shelf_0${s + 1}`);
+      if (shelfObj) {
+        box.setFromObject(shelfObj);
+        if (!box.isEmpty()) {
+          shelves.push({
+            shelfIndex: s,
+            topY: box.max.y,
+            frontX: box.min.x + 0.036,
+            minZ: box.min.z + 0.08,
+            maxZ: box.max.z - 0.08,
+          });
+        }
+      }
+    }
+
+    servers.sort((a, b) => a.name.localeCompare(b.name));
+    return { serverHitboxes: servers, shelfMetrics: shelves };
+  }, [scene]);
+
+  const { placedBooks, placedBookMap, shelfBookends } = useMemo(() => {
+    const books: PlacedArticleBook[] = [];
+    const map = new Map<string, PlacedArticleBook>();
+    const bookends: ShelfBookend[] = [];
+    if (!useDynamicBooks || shelfMetrics.length === 0) {
+      return { placedBooks: books, placedBookMap: map, shelfBookends: bookends };
+    }
+
+    const gap = 0.0025;
+    const bookendReserve = 0.05;
+
+    for (const shelf of shelfMetrics) {
+      const collection = getCollectionForShelfIndex(shelf.shelfIndex, sortedCollections);
+      if (!collection) continue;
+      const articles = resolveEffectiveArticles(collection);
+      if (articles.length === 0) continue;
+
+      const visual = resolveCollectionVisual(collection, variant);
+      const availableWidth = Math.max(0.2, shelf.maxZ - shelf.minZ - bookendReserve);
+      let usedWidth = 0;
+      let cursorZ = shelf.maxZ - 0.015;
+
+      for (let aIdx = 0; aIdx < articles.length; aIdx += 1) {
+        const article = articles[aIdx];
+        const seed = article.id + aIdx * 7 + shelf.shelfIndex * 13;
+        const thickness = 0.042 + ((seed * 17) % 15) * 0.001;
+        const nextWidth = usedWidth + (aIdx > 0 ? gap : 0) + thickness;
+        // 超出当前层板可容纳宽度的文章不再显示
+        if (nextWidth > availableWidth) break;
+
+        const height = 0.255 + ((seed * 31) % 15) * 0.0044;
+        const depth = 0.236 + ((seed * 13) % 6) * 0.004;
+        if (aIdx > 0) cursorZ -= gap;
+        const centerZ = cursorZ - thickness * 0.5;
+        cursorZ -= thickness;
+        usedWidth = nextWidth;
+
+        const id = makeDynamicBookId(shelf.shelfIndex, aIdx);
+        const item: PlacedArticleBook = {
+          id,
+          shelfIndex: shelf.shelfIndex,
+          articleIndex: aIdx,
+          collection,
+          article,
+          accentColor: visual.accentColor || '#22d3ee',
+          coverColor: deriveBookCoverColor(visual.accentColor || '#22d3ee', seed),
+          position: [shelf.frontX + depth * 0.5, shelf.topY, centerZ],
+          size: [depth, height, thickness],
+        };
+        books.push(item);
+        map.set(id, item);
+      }
+
+      if (usedWidth > 0) {
+        bookends.push({
+          shelfIndex: shelf.shelfIndex,
+          position: [shelf.frontX + 0.12, shelf.topY, cursorZ - 0.018],
+        });
+      }
+    }
+
+    return { placedBooks: books, placedBookMap: map, shelfBookends: bookends };
+  }, [shelfMetrics, sortedCollections, useDynamicBooks, variant]);
+
+  const scheduleServerHover = useCallback((name: string | null) => {
+    if (serverHoverTimerRef.current !== null) {
+      window.clearTimeout(serverHoverTimerRef.current);
+      serverHoverTimerRef.current = null;
+    }
+    if (name) {
+      onHoverServerNode(name);
+      return;
+    }
+    serverHoverTimerRef.current = window.setTimeout(() => {
+      serverHoverTimerRef.current = null;
+      onHoverServerNode(null);
+    }, 90);
+  }, [onHoverServerNode]);
+
+  const activeBookHoverRef = useRef<string | null>(null);
+  const scheduleBookHover = useCallback((name: string | null, leavingId?: string) => {
+    if (name) {
+      if (bookHoverTimerRef.current !== null) {
+        window.clearTimeout(bookHoverTimerRef.current);
+        bookHoverTimerRef.current = null;
+      }
+      activeBookHoverRef.current = name;
+      onHoverBookNode(name);
+      return;
+    }
+    // 鼠标已切到另一本书时，忽略旧书延迟到达的 pointerOut，防止闪烁
+    if (leavingId && activeBookHoverRef.current && activeBookHoverRef.current !== leavingId) {
+      return;
+    }
+    if (bookHoverTimerRef.current !== null) {
+      window.clearTimeout(bookHoverTimerRef.current);
+    }
+    bookHoverTimerRef.current = window.setTimeout(() => {
+      bookHoverTimerRef.current = null;
+      if (!leavingId || activeBookHoverRef.current === leavingId) {
+        activeBookHoverRef.current = null;
+        onHoverBookNode(null);
+      }
+    }, 120);
+  }, [onHoverBookNode]);
+
+  useEffect(() => () => {
+    if (serverHoverTimerRef.current !== null) {
+      window.clearTimeout(serverHoverTimerRef.current);
+    }
+    if (bookHoverTimerRef.current !== null) {
+      window.clearTimeout(bookHoverTimerRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     scene.traverse((object) => {
@@ -200,6 +575,7 @@ function SceneModel({
         initialPositions.current.set(object.name, object.position.clone());
       }
     });
+
     if (process.env.NODE_ENV === 'development') {
       const missingNodes = REQUIRED_CONTENT_NODES.filter((name) => !scene.getObjectByName(name));
       const missingRoots = Object.values(FOCUS_PRESETS).filter(({ rootName }) => !scene.getObjectByName(rootName));
@@ -212,6 +588,20 @@ function SceneModel({
     }
     onFocusReady(collectFocusPresets(scene));
   }, [onFocusReady, scene]);
+
+  useEffect(() => {
+    if (!useDynamicBooks) return;
+    const hiddenStaticBooks: THREE.Object3D[] = [];
+    scene.traverse((object) => {
+      if (object.name.startsWith('book_unit_') && object.visible) {
+        hiddenStaticBooks.push(object);
+        object.visible = false;
+      }
+    });
+    return () => {
+      hiddenStaticBooks.forEach((object) => { object.visible = true; });
+    };
+  }, [scene, useDynamicBooks]);
 
   useEffect(() => {
     const hiddenArchitecture: THREE.Object3D[] = [];
@@ -277,21 +667,30 @@ function SceneModel({
     initialPositions.current.forEach((initial, name) => {
       const object = scene.getObjectByName(name);
       if (!object) return;
-      const active = hoveredNode === name || selectedBook === name || selectedServer === name;
-      if (name.startsWith('book_unit_')) {
+      const isBook = name.startsWith('book_unit_');
+      const active = isBook
+        ? hoveredBookNode === name || selectedBookNode === name
+        : hoveredServerNode === name || selectedServerNode === name;
+      if (isBook) {
         object.position.x = THREE.MathUtils.lerp(object.position.x, initial.x + (active ? -0.22 : 0), 0.12);
-        object.rotation.y = THREE.MathUtils.lerp(object.rotation.y, selectedBook === name ? -0.08 : 0, 0.1);
+        object.rotation.y = THREE.MathUtils.lerp(object.rotation.y, selectedBookNode === name ? -0.08 : 0, 0.1);
       } else {
         object.position.z = THREE.MathUtils.lerp(object.position.z, initial.z + (active ? 0.2 : 0), 0.12);
       }
     });
 
     for (let row = 1; row <= 8; row += 1) {
-      if (deployRecords.at(row - 1)?.status !== 'deploying') continue;
+      const drawerName = `server_drawer_${String(row).padStart(2, '0')}`;
+      const isNodeActive = hoveredServerNode === drawerName || selectedServerNode === drawerName;
+      const isDeploying = deployRecords.at(row - 1)?.status === 'deploying';
       for (let led = 1; led <= 2; led += 1) {
         const object = scene.getObjectByName(`server_led_${String(row).padStart(2, '0')}_${String(led).padStart(2, '0')}`);
         if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)) continue;
-        object.material.emissiveIntensity = 1.8 + Math.sin(clock.elapsedTime * 4 + row) * 0.8;
+        if (isDeploying) {
+          object.material.emissiveIntensity = (isNodeActive ? 2.6 : 1.8) + Math.sin(clock.elapsedTime * 4 + row) * 0.8;
+        } else {
+          object.material.emissiveIntensity = isNodeActive ? 3.2 : 1.8;
+        }
       }
     }
   });
@@ -299,40 +698,52 @@ function SceneModel({
   const findInteractiveNode = useCallback((object: THREE.Object3D): string | null => {
     let current: THREE.Object3D | null = object;
     while (current) {
-      if (/^(book_unit_|server_drawer_)/.test(current.name)) return current.name;
+      if (current.name.startsWith('server_drawer_')) return current.name;
+      if (!useDynamicBooks && current.name.startsWith('book_unit_')) return current.name;
+      const ledMatch = /^server_led_(\d{2})_\d{2}$/.exec(current.name);
+      if (ledMatch) return `server_drawer_${ledMatch[1]}`;
       current = current.parent;
     }
     return null;
-  }, []);
+  }, [useDynamicBooks]);
 
   const handlePointerOver = useCallback((event: ThreeEvent<PointerEvent>) => {
     const name = findInteractiveNode(event.object);
     if (!name) return;
     event.stopPropagation();
-    setHoveredNode(name);
+    if (name.startsWith('server_drawer_')) {
+      scheduleServerHover(name);
+    } else {
+      scheduleBookHover(name);
+    }
     document.body.style.cursor = 'pointer';
-  }, [findInteractiveNode]);
+  }, [findInteractiveNode, scheduleBookHover, scheduleServerHover]);
 
   const handlePointerOut = useCallback((event: ThreeEvent<PointerEvent>) => {
     const name = findInteractiveNode(event.object);
     if (!name) return;
-    setHoveredNode((current) => current === name ? null : current);
+    event.stopPropagation();
+    if (name.startsWith('server_drawer_')) {
+      scheduleServerHover(null);
+    } else {
+      scheduleBookHover(null);
+    }
     document.body.style.cursor = 'default';
-  }, [findInteractiveNode]);
+  }, [findInteractiveNode, scheduleBookHover, scheduleServerHover]);
 
   const activePostPath = posts[articleIndex]?.path;
   const handleClick = useCallback((event: ThreeEvent<MouseEvent>) => {
     const name = findInteractiveNode(event.object);
     if (name?.startsWith('book_unit_')) {
       event.stopPropagation();
-      setSelectedServer(null);
-      setSelectedBook((current) => current === name ? null : name);
+      onSelectServerNode(null);
+      onSelectBookNode(selectedBookNode === name ? null : name);
       return;
     }
     if (name?.startsWith('server_drawer_')) {
       event.stopPropagation();
-      setSelectedBook(null);
-      setSelectedServer((current) => current === name ? null : name);
+      onSelectBookNode(null);
+      onSelectServerNode(selectedServerNode === name ? null : name);
       return;
     }
     const clickedScreenName = event.object.name.endsWith('_runtime_content')
@@ -343,36 +754,165 @@ function SceneModel({
       window.location.href = activePostPath;
       return;
     }
-    setSelectedBook(null);
-    setSelectedServer(null);
-  }, [activePostPath, findInteractiveNode]);
+    onSelectBookNode(null);
+    onSelectServerNode(null);
+  }, [activePostPath, findInteractiveNode, onSelectBookNode, onSelectServerNode, selectedBookNode, selectedServerNode]);
 
-  const selectedBookIndex = selectedBook ? Number(selectedBook.slice(-2)) - 1 : -1;
-  const selectedCollection = selectedBookIndex >= 0 ? collections[selectedBookIndex] : undefined;
-  const selectedBookPosition = selectedBook ? scene.getObjectByName(selectedBook)?.getWorldPosition(new THREE.Vector3()) : undefined;
-  const selectedServerIndex = selectedServer ? Number(selectedServer.slice(-2)) - 1 : -1;
-  const selectedDeploy = selectedServerIndex >= 0 ? deployRecords.at(selectedServerIndex) : undefined;
-  const selectedServerPosition = selectedServer ? scene.getObjectByName(selectedServer)?.getWorldPosition(new THREE.Vector3()) : undefined;
+  const activeBookNode = hoveredBookNode ?? selectedBookNode;
+  const activePlacedBook = activeBookNode ? placedBookMap.get(activeBookNode) : undefined;
+  const activeCollection = activePlacedBook?.collection;
+  const activeArticle = activePlacedBook?.article;
+  const activeVisual = activeCollection ? resolveCollectionVisual(activeCollection, variant) : null;
+  const activeBookPosition = activePlacedBook
+    ? new THREE.Vector3(
+        activePlacedBook.position[0] - 0.12,
+        activePlacedBook.position[1] + activePlacedBook.size[1] + 0.22,
+        activePlacedBook.position[2],
+      )
+    : undefined;
+  const isBookPinned = Boolean(activePlacedBook && selectedBookNode === activePlacedBook.id && !hoveredBookNode);
+  const activeServerNode = hoveredServerNode ?? selectedServerNode;
+  const activeServerIndex = activeServerNode ? Number(activeServerNode.slice(-2)) - 1 : -1;
+  const activeDeploy = activeServerIndex >= 0 ? deployRecords.at(activeServerIndex) : undefined;
+  const activeServerPosition = activeServerNode ? scene.getObjectByName(activeServerNode)?.getWorldPosition(new THREE.Vector3()) : undefined;
+  const isServerPinned = Boolean(activeServerNode && selectedServerNode === activeServerNode && !hoveredServerNode);
 
   return (
     <>
       <primitive object={scene} onClick={handleClick} onPointerOver={handlePointerOver} onPointerOut={handlePointerOut} />
-      {selectedCollection && selectedBookPosition ? (
-        <Html position={[selectedBookPosition.x - 0.3, selectedBookPosition.y + 0.55, selectedBookPosition.z]} center distanceFactor={6} zIndexRange={[40, 20]}>
-          <div data-collection-book-card className="w-44 overflow-hidden rounded border border-cyan-300/35 bg-[#050611]/94 p-3 text-xs leading-relaxed text-cyan-100 shadow-[0_0_28px_rgba(0,240,255,0.2)] backdrop-blur">
-            <div className="truncate font-semibold text-cyan-50">{selectedCollection.title}</div>
-            <div className="mt-1 text-cyan-200/60">{selectedCollection.articleCount} 篇文章</div>
-            <a className="mt-2 inline-block text-cyan-100 underline underline-offset-4" href={`/collections/${selectedCollection.slug}`}>进入合集</a>
+      {placedBooks.map((book) => (
+        <DynamicArticleBookMesh
+          key={book.id}
+          book={book}
+          isActive={hoveredBookNode === book.id || selectedBookNode === book.id}
+          isSelected={selectedBookNode === book.id}
+          onEnter={(id) => scheduleBookHover(id)}
+          onLeave={(id) => scheduleBookHover(null, id)}
+          onSelect={(id) => {
+            onSelectServerNode(null);
+            onSelectBookNode(selectedBookNode === id ? null : id);
+          }}
+        />
+      ))}
+      {shelfBookends.map((be) => (
+        <group key={`bookend-${be.shelfIndex}`} position={be.position}>
+          <mesh position={[0, 0.085, 0.012]} castShadow receiveShadow>
+            <boxGeometry args={[0.14, 0.17, 0.005]} />
+            <meshStandardMaterial color="#1c222d" metalness={0.78} roughness={0.32} />
+          </mesh>
+          <mesh position={[0, 0.0025, -0.018]} receiveShadow>
+            <boxGeometry args={[0.14, 0.005, 0.065]} />
+            <meshStandardMaterial color="#1c222d" metalness={0.78} roughness={0.32} />
+          </mesh>
+        </group>
+      ))}
+      {serverHitboxes.map((hitbox) => (
+        <mesh
+          key={hitbox.name}
+          position={hitbox.center}
+          onPointerOver={(event) => {
+            event.stopPropagation();
+            scheduleServerHover(hitbox.name);
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={(event) => {
+            event.stopPropagation();
+            scheduleServerHover(null);
+            document.body.style.cursor = 'default';
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            onSelectBookNode(null);
+            onSelectServerNode(selectedServerNode === hitbox.name ? null : hitbox.name);
+          }}
+        >
+          <boxGeometry args={hitbox.size} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
+      ))}
+      {activePlacedBook && activeCollection && activeArticle && activeBookPosition ? (
+        <Html
+          position={[activeBookPosition.x - (compactCards ? 0 : 0.24), activeBookPosition.y, activeBookPosition.z]}
+          center
+          distanceFactor={6}
+          zIndexRange={[40, 20]}
+          wrapperClass="pointer-events-none"
+          style={{ pointerEvents: 'none' }}
+        >
+          <div
+            data-collection-book-card
+            className={`${isBookPinned ? 'pointer-events-auto' : 'pointer-events-none'} flex w-64 gap-2.5 overflow-hidden rounded border bg-[#050611]/95 p-2.5 text-xs leading-relaxed text-cyan-100 shadow-[0_0_30px_rgba(0,240,255,0.22)] backdrop-blur`}
+            style={{ borderColor: activeVisual?.accentColor ? `${activeVisual.accentColor}88` : 'rgba(103, 232, 249, 0.4)' }}
+          >
+            {activeVisual?.coverVideoUrl ? (
+              <video
+                src={activeVisual.coverVideoUrl}
+                poster={activeVisual.coverImageUrl}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="h-24 w-16 shrink-0 rounded border border-white/10 object-cover"
+              />
+            ) : activeVisual?.coverImageUrl ? (
+              <img
+                src={activeVisual.coverImageUrl}
+                alt={activeCollection.title}
+                className="h-24 w-16 shrink-0 rounded border border-white/10 object-cover"
+              />
+            ) : null}
+            <div className="flex min-w-0 flex-1 flex-col justify-between">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-wider">
+                  <span className="truncate text-cyan-300/85">
+                    {SHELF_LABELS[activePlacedBook.shelfIndex]} · 第 {activePlacedBook.articleIndex + 1} 篇
+                  </span>
+                  <span className={`shrink-0 rounded px-1 ${isBookPinned ? 'bg-cyan-400/20 text-cyan-200' : 'bg-white/10 text-cyan-200/70'}`}>
+                    {isBookPinned ? 'PINNED' : 'PREVIEW'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: activeVisual?.accentColor || '#22d3ee' }}
+                  />
+                  <span className="truncate font-semibold text-cyan-50">{activeCollection.title}</span>
+                </div>
+                <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-cyan-100/85">
+                  《{activeArticle.title}》
+                </div>
+              </div>
+              {isBookPinned ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px]">
+                  <a className="font-medium text-cyan-200 underline underline-offset-4 hover:text-white" href={activeArticle.path}>阅读文章 →</a>
+                  <a className="text-cyan-100/75 underline underline-offset-4 hover:text-white" href={`/collections/${activeCollection.slug}`}>进入合集</a>
+                </div>
+              ) : (
+                <div className="mt-1 font-mono text-[10px] text-cyan-200/45">点击锁定并阅读</div>
+              )}
+            </div>
           </div>
         </Html>
       ) : null}
-      {selectedServer && selectedServerPosition ? (
-        <Html position={[selectedServerPosition.x - (compactCards ? 0 : 0.45), selectedServerPosition.y + 0.3, selectedServerPosition.z]} center distanceFactor={6} zIndexRange={[40, 20]}>
-          <div data-server-unit-card className="whitespace-nowrap rounded border border-cyan-300/35 bg-[#050611]/94 px-3 py-2 font-mono text-[10px] leading-relaxed text-cyan-100 shadow-[0_0_28px_rgba(0,240,255,0.18)] backdrop-blur">
-            <div className="font-semibold text-cyan-50">NODE {String(selectedServerIndex + 1).padStart(2, '0')}</div>
-            <div className={selectedDeploy?.status === 'failure' ? 'text-pink-400' : selectedDeploy?.status === 'deploying' ? 'text-amber-300' : 'text-cyan-300'}>{selectedDeploy?.status.toUpperCase() ?? 'STANDBY'}</div>
-            <div className="max-w-52 truncate text-cyan-200/65">{selectedDeploy?.message ?? '暂无部署记录'}</div>
-            {selectedDeploy ? <div className="text-cyan-200/40">{selectedDeploy.commit} · {selectedDeploy.version}</div> : null}
+      {activeServerNode && activeServerPosition ? (
+        <Html
+          position={[activeServerPosition.x - (compactCards ? 0 : 0.45), activeServerPosition.y + 0.3, activeServerPosition.z]}
+          center
+          distanceFactor={6}
+          zIndexRange={[40, 20]}
+          wrapperClass="pointer-events-none"
+          style={{ pointerEvents: 'none' }}
+        >
+          <div data-server-unit-card className="pointer-events-none whitespace-nowrap rounded border border-cyan-300/40 bg-[#050611]/94 px-3 py-2 font-mono text-[10px] leading-relaxed text-cyan-100 shadow-[0_0_28px_rgba(0,240,255,0.22)] backdrop-blur">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-semibold text-cyan-50">NODE {String(activeServerIndex + 1).padStart(2, '0')}</span>
+              <span className={`rounded px-1 py-0.2 text-[9px] uppercase tracking-wider ${isServerPinned ? 'bg-cyan-400/20 text-cyan-200' : 'bg-white/10 text-cyan-200/70'}`}>
+                {isServerPinned ? 'PINNED' : 'PREVIEW'}
+              </span>
+            </div>
+            <div className={activeDeploy?.status === 'failure' ? 'text-pink-400' : activeDeploy?.status === 'deploying' ? 'text-amber-300' : 'text-cyan-300'}>{activeDeploy?.status.toUpperCase() ?? 'STANDBY'}</div>
+            <div className="max-w-52 truncate text-cyan-200/65">{activeDeploy?.message ?? '暂无部署记录'}</div>
+            {activeDeploy ? <div className="text-cyan-200/40">{activeDeploy.commit} · {activeDeploy.version}</div> : null}
           </div>
         </Html>
       ) : null}
@@ -462,19 +1002,91 @@ function RendererStatsLogger({ onFpsUpdate }: { onFpsUpdate?: (fps: number) => v
   return null;
 }
 
-function KeyboardCameraControls({
+function CursorSteeredCameraControls({
   enabled,
   onActivate,
+  onRightDragMark,
 }: {
   enabled: boolean;
   onActivate: () => void;
+  onRightDragMark?: () => void;
 }) {
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
   const pressedKeys = useRef(new Set<string>());
-  const movement = useMemo(() => new THREE.Vector3(), []);
-  const forward = useMemo(() => new THREE.Vector3(), []);
-  const right = useMemo(() => new THREE.Vector3(), []);
-  const up = useMemo(() => new THREE.Vector3(0, 1, 0), []);
+  const pointerNdc = useRef(new THREE.Vector2(0, 0));
+  const dragState = useRef<{ active: boolean; button: number; lastX: number; lastY: number; moved: number }>({
+    active: false,
+    button: 0,
+    lastX: 0,
+    lastY: 0,
+    moved: 0,
+  });
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const movementRef = useRef(new THREE.Vector3());
+  const forwardRef = useRef(new THREE.Vector3());
+  const rightRef = useRef(new THREE.Vector3());
+  const upRef = useRef(new THREE.Vector3(0, 1, 0));
+  const eulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
+
+  useEffect(() => {
+    const updateNdc = (clientX: number, clientY: number) => {
+      const rect = gl.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      pointerNdc.current.set(
+        THREE.MathUtils.clamp(((clientX - rect.left) / rect.width) * 2 - 1, -1, 1),
+        THREE.MathUtils.clamp(-(((clientY - rect.top) / rect.height) * 2 - 1), -1, 1),
+      );
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      updateNdc(event.clientX, event.clientY);
+      if (!enabled) return;
+      if (event.button !== 0 && event.button !== 2) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('button, a, input, textarea, select, [role="button"]')) return;
+      dragState.current = {
+        active: true,
+        button: event.button,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        moved: 0,
+      };
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      updateNdc(event.clientX, event.clientY);
+      if (!enabled || !dragState.current.active) return;
+      const dx = event.clientX - dragState.current.lastX;
+      const dy = event.clientY - dragState.current.lastY;
+      dragState.current.lastX = event.clientX;
+      dragState.current.lastY = event.clientY;
+      dragState.current.moved += Math.hypot(dx, dy);
+      if (dragState.current.moved < 4) return;
+      if (dragState.current.button === 2) onRightDragMark?.();
+
+      const euler = eulerRef.current;
+      euler.setFromQuaternion(camera.quaternion, 'YXZ');
+      euler.y -= dx * 0.0032;
+      euler.x = THREE.MathUtils.clamp(euler.x - dy * 0.0026, -Math.PI * 0.44, Math.PI * 0.44);
+      euler.z = 0;
+      camera.quaternion.setFromEuler(euler);
+    };
+
+    const onPointerUp = () => {
+      dragState.current.active = false;
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerUp, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [camera, enabled, gl, onRightDragMark]);
 
   useEffect(() => {
     const isInputTarget = (event: KeyboardEvent) => {
@@ -507,39 +1119,76 @@ function KeyboardCameraControls({
 
   useFrame((_, delta) => {
     if (!enabled) return;
+    const dt = Math.min(delta, 0.05);
+    const raycaster = raycasterRef.current;
+    const movement = movementRef.current;
+    const forward = forwardRef.current;
+    const right = rightRef.current;
+    const up = upRef.current;
+    const euler = eulerRef.current;
 
     if (pressedKeys.current.size > 0) {
-      const cameraDirection = camera.getWorldDirection(new THREE.Vector3());
-      const horizontalLength = Math.hypot(cameraDirection.x, cameraDirection.z);
-      if (horizontalLength > 0) {
-        forward.set(cameraDirection.x / horizontalLength, 0, cameraDirection.z / horizontalLength);
-        right.crossVectors(forward, up).normalize();
-
-        const moveSpeed = 2.25 * (pressedKeys.current.has('shift') ? 2.5 : 1) * Math.min(delta, 0.05);
-        movement.set(0, 0, 0);
-        if (pressedKeys.current.has('w')) movement.add(forward);
-        if (pressedKeys.current.has('s')) movement.sub(forward);
-        if (pressedKeys.current.has('d')) movement.add(right);
-        if (pressedKeys.current.has('a')) movement.sub(right);
-        movement.set(
-          movement.x,
-          movement.y + (pressedKeys.current.has(' ') ? 1 : 0) - (pressedKeys.current.has('control') ? 1 : 0),
-          movement.z,
-        );
-        if (movement.lengthSq() > 0) {
-          movement.normalize().multiplyScalar(moveSpeed);
-          camera.position.add(movement);
+      const hasW = pressedKeys.current.has('w');
+      // 按 W 时以鼠标光标在屏幕中所指的 3D 射线作为前进方向（RPG 光标领航）
+      if (hasW) {
+        raycaster.setFromCamera(pointerNdc.current, camera);
+        const rayDir = raycaster.ray.direction;
+        const hLen = Math.hypot(rayDir.x, rayDir.z);
+        if (hLen > 0) {
+          forward.set(rayDir.x / hLen, 0, rayDir.z / hLen);
+        }
+      } else {
+        const camDir = camera.getWorldDirection(forward);
+        const hLen = Math.hypot(camDir.x, camDir.z);
+        if (hLen > 0) {
+          forward.set(camDir.x / hLen, 0, camDir.z / hLen);
         }
       }
 
-      const rotation = (pressedKeys.current.has('e') ? 1 : 0) - (pressedKeys.current.has('q') ? 1 : 0);
-      if (rotation !== 0) {
-        camera.rotateOnWorldAxis(up, rotation * 1.25 * Math.min(delta, 0.05));
+      const camCenterDir = camera.getWorldDirection(right);
+      const centerLen = Math.hypot(camCenterDir.x, camCenterDir.z);
+      if (centerLen > 0) {
+        camCenterDir.set(camCenterDir.x / centerLen, 0, camCenterDir.z / centerLen);
+        right.crossVectors(camCenterDir, up).normalize();
+      } else {
+        right.crossVectors(forward, up).normalize();
+      }
+
+      const moveSpeed = 2.4 * (pressedKeys.current.has('shift') ? 2.4 : 1) * dt;
+      movement.set(0, 0, 0);
+      if (hasW) movement.add(forward);
+      if (pressedKeys.current.has('s')) movement.sub(forward);
+      if (pressedKeys.current.has('d')) movement.add(right);
+      if (pressedKeys.current.has('a')) movement.sub(right);
+      movement.set(
+        movement.x,
+        movement.y + (pressedKeys.current.has(' ') ? 1 : 0) - (pressedKeys.current.has('control') ? 1 : 0),
+        movement.z,
+      );
+      if (movement.lengthSq() > 0) {
+        movement.normalize().multiplyScalar(moveSpeed);
+        camera.position.add(movement);
+      }
+
+      // 按 W 朝屏幕左/右侧光标行走时，柔和带动镜头水平转向光标方向
+      const cursorSteerYaw = hasW && Math.abs(pointerNdc.current.x) > 0.08
+        ? -pointerNdc.current.x * 1.15
+        : 0;
+      const keyYaw = (pressedKeys.current.has('q') ? 1 : 0) - (pressedKeys.current.has('e') ? 1 : 0);
+      const totalYaw = cursorSteerYaw + keyYaw * 1.35;
+      if (totalYaw !== 0) {
+        euler.setFromQuaternion(camera.quaternion, 'YXZ');
+        euler.y += totalYaw * dt;
+        euler.z = 0;
+        camera.quaternion.setFromEuler(euler);
       }
     }
 
-    // Pointer-lock yaw/pitch and Q/E world-yaw must never accumulate camera roll.
-    camera.rotation.set(camera.rotation.x, camera.rotation.y, 0, 'YXZ');
+    euler.setFromQuaternion(camera.quaternion, 'YXZ');
+    if (euler.z !== 0) {
+      euler.z = 0;
+      camera.quaternion.setFromEuler(euler);
+    }
   });
 
   return null;
@@ -703,9 +1352,18 @@ function Scene({
   activeFocus,
   interactive,
   focusPresets,
+  hoveredBookNode,
+  selectedBookNode,
+  onHoverBookNode,
+  onSelectBookNode,
+  hoveredServerNode,
+  selectedServerNode,
+  onHoverServerNode,
+  onSelectServerNode,
   onFocusReady,
   onFocusSelect,
   onFreeExplore,
+  onRightDragMark,
   onFpsUpdate,
   heroVisible,
 }: {
@@ -723,15 +1381,42 @@ function Scene({
   activeFocus: FocusKey;
   interactive: boolean;
   focusPresets: Record<FocusKey, FocusPreset>;
+  hoveredBookNode: string | null;
+  selectedBookNode: string | null;
+  onHoverBookNode: (name: string | null) => void;
+  onSelectBookNode: (name: string | null) => void;
+  hoveredServerNode: string | null;
+  selectedServerNode: string | null;
+  onHoverServerNode: (name: string | null) => void;
+  onSelectServerNode: (name: string | null) => void;
   onFocusReady: (presets: Record<FocusKey, FocusPreset>) => void;
   onFocusSelect: (key: FocusKey) => void;
   onFreeExplore: () => void;
+  onRightDragMark?: () => void;
   onFpsUpdate?: (fps: number) => void;
   heroVisible: boolean;
 }) {
   const night = variant === 'night';
   const preset = HOMEPAGE_THEME_PRESETS[variant];
-  const modelProps = { variant, sunLab, realtimeSunActive, posts, collections, deployHistory, screenData, articleIndex, onFocusReady };
+  const modelProps = {
+    variant,
+    sunLab,
+    realtimeSunActive,
+    posts,
+    collections,
+    deployHistory,
+    screenData,
+    articleIndex,
+    hoveredBookNode,
+    selectedBookNode,
+    onHoverBookNode,
+    onSelectBookNode,
+    hoveredServerNode,
+    selectedServerNode,
+    onHoverServerNode,
+    onSelectServerNode,
+    onFocusReady,
+  };
 
   return (
     <>
@@ -758,8 +1443,7 @@ function Scene({
       {activeFocus === 'default' && !interactive ? <CameraRig reducedMotion={reducedMotion} /> : null}
       {activeFocus !== 'default' && !interactive ? <CameraFlight focus={focusPresets[activeFocus]} /> : null}
       {activeFocus === 'default' && !interactive && !compactHotspots ? <SceneHotspots presets={focusPresets} onSelect={onFocusSelect} /> : null}
-      <KeyboardCameraControls enabled={interactive} onActivate={onFreeExplore} />
-      {interactive ? <PointerLockControls makeDefault enabled selector="[data-fps-canvas]" /> : null}
+      <CursorSteeredCameraControls enabled={interactive} onActivate={onFreeExplore} onRightDragMark={onRightDragMark} />
       <CameraBounds enabled={interactive} />
       <RendererStatsLogger onFpsUpdate={onFpsUpdate} />
       {night && !reducedMotion ? <RainEffect count={240} enabled={heroVisible} onGlass /> : null}
@@ -919,11 +1603,352 @@ function HeroInterfaceOverlay({
       ) : null}
 
       {interactiveMode ? (
-        <div className="absolute bottom-24 left-4 right-4 z-20 mx-auto max-w-sm border border-cyan-300/35 bg-[#050611]/76 px-4 py-3 text-center text-xs uppercase tracking-[0.2em] text-cyan-100/78 shadow-[0_0_34px_rgba(34,211,238,0.16)] backdrop-blur md:bottom-8">
-          点击场景锁定鼠标；WASD 移动，Shift 加速，Space 上升，Ctrl 下降，QE 旋转。Esc、右键或双击退出。
-        </div>
+        <>
+          {/* 自由探索中心视线聚焦准星 */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+          >
+            <div className={`relative flex h-7 w-7 items-center justify-center rounded-full border ${
+              isDay
+                ? 'border-sky-500/55 bg-white/20 shadow-[0_0_12px_rgba(14,165,233,0.28)]'
+                : 'border-cyan-300/55 bg-cyan-300/5 shadow-[0_0_14px_rgba(34,211,238,0.35)]'
+            }`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${isDay ? 'bg-sky-600' : 'bg-cyan-200 shadow-[0_0_8px_rgba(34,211,238,0.95)]'}`} />
+            </div>
+          </div>
+          <div className={`absolute bottom-24 left-4 right-4 z-20 mx-auto max-w-md border px-4 py-2.5 text-center text-xs tracking-[0.14em] backdrop-blur md:bottom-8 ${
+            isDay
+              ? 'border-sky-500/35 bg-white/84 text-sky-950/85 shadow-[0_6px_24px_rgba(14,165,233,0.14)]'
+              : 'border-cyan-300/35 bg-[#050611]/78 text-cyan-100/82 shadow-[0_0_34px_rgba(34,211,238,0.16)]'
+          }`}>
+            移动鼠标光标引导方向，按 W 朝光标所指方向行走；ASD 平移，拖拽画面或 QE 转向，Shift 加速，Space/Ctrl 升降，Esc 或双击退出。
+          </div>
+        </>
       ) : null}
     </div>
+  );
+}
+
+function BookshelfHud({
+  variant,
+  compact,
+  collections,
+  hoveredNode,
+  selectedNode,
+  onHoverNode,
+  onSelectNode,
+}: {
+  variant: HomepageSceneVariant;
+  compact: boolean;
+  collections: BookshelfCollection[];
+  hoveredNode: string | null;
+  selectedNode: string | null;
+  onHoverNode: (name: string | null) => void;
+  onSelectNode: (name: string | null) => void;
+}) {
+  const isDay = variant === 'day';
+  const sortedCollections = useMemo(() => sortCollectionsForShelf(collections), [collections]);
+  const parsedActive = useMemo(() => parseDynamicBookId(hoveredNode ?? selectedNode), [hoveredNode, selectedNode]);
+  const parsedPinned = useMemo(() => parseDynamicBookId(selectedNode), [selectedNode]);
+  const activeCollection = useMemo(() => {
+    if (parsedActive) {
+      return getCollectionForShelfIndex(parsedActive.shelfIndex, sortedCollections) ?? sortedCollections[0];
+    }
+    return sortedCollections[0];
+  }, [parsedActive, sortedCollections]);
+  const activeArticle = parsedActive && activeCollection
+    ? resolveEffectiveArticles(activeCollection)[parsedActive.articleIndex]
+    : undefined;
+  const featuredVisual = useMemo(
+    () => (activeCollection ? resolveCollectionVisual(activeCollection, variant) : null),
+    [activeCollection, variant],
+  );
+  const extraCollections = sortedCollections.slice(5);
+
+  return (
+    <aside
+      aria-label="书架合集列表"
+      data-bookshelf-hud
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={`pointer-events-auto absolute z-20 font-mono backdrop-blur transition-all duration-300 ${
+        compact
+          ? 'left-3 right-3 top-14'
+          : 'left-4 top-1/2 w-72 -translate-y-1/2 md:left-8'
+      }`}
+    >
+      <div className={`border p-2.5 ${
+        isDay
+          ? 'border-sky-500/30 bg-white/82 text-sky-950 shadow-[0_8px_28px_rgba(14,165,233,0.12)]'
+          : 'border-cyan-300/30 bg-[#050611]/80 text-cyan-100 shadow-[0_0_32px_rgba(0,240,255,0.14)]'
+      }`}>
+        <div className="mb-2 flex items-center justify-between gap-2 px-1">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.22em]">BOOKSHELF / 05 TIERS</span>
+          <span className={`text-[9px] ${isDay ? 'text-sky-900/55' : 'text-cyan-200/55'}`}>顶→底对齐 · 中层最多</span>
+        </div>
+
+        {!compact && activeCollection ? (
+          <div className={`mb-2.5 flex gap-2.5 border p-2 ${
+            isDay ? 'border-sky-500/20 bg-sky-50/65' : 'border-cyan-300/20 bg-white/[0.03]'
+          }`}>
+            {featuredVisual?.coverVideoUrl ? (
+              <video
+                key={featuredVisual.coverVideoUrl}
+                src={featuredVisual.coverVideoUrl}
+                poster={featuredVisual.coverImageUrl}
+                autoPlay
+                loop
+                muted
+                playsInline
+                className="h-24 w-16 shrink-0 rounded border border-white/10 object-cover"
+              />
+            ) : featuredVisual?.coverImageUrl ? (
+              <img
+                src={featuredVisual.coverImageUrl}
+                alt={activeCollection.title}
+                className="h-24 w-16 shrink-0 rounded border border-white/10 object-cover"
+              />
+            ) : null}
+            <div className="flex min-w-0 flex-1 flex-col justify-between">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: featuredVisual?.accentColor || '#0ea5e9' }}
+                  />
+                  <span className="truncate font-sans text-xs font-semibold">{activeCollection.title}</span>
+                </div>
+                <div className={`mt-1 text-[10px] ${isDay ? 'text-sky-900/65' : 'text-cyan-200/65'}`}>
+                  共 {activeCollection.articleCount} 篇文章
+                </div>
+                {activeArticle ? (
+                  <div className={`mt-1 line-clamp-2 font-sans text-[11px] leading-snug ${isDay ? 'text-sky-950/85' : 'text-cyan-50/85'}`}>
+                    《{activeArticle.title}》
+                  </div>
+                ) : null}
+              </div>
+              <div className="mt-1.5 flex items-center gap-2 text-[10px]">
+                {activeArticle ? (
+                  <a
+                    href={activeArticle.path}
+                    className={`underline underline-offset-2 ${isDay ? 'text-sky-700 hover:text-sky-950' : 'text-cyan-200 hover:text-white'}`}
+                  >
+                    阅读文章
+                  </a>
+                ) : null}
+                <a
+                  href={`/collections/${activeCollection.slug}`}
+                  className={`underline underline-offset-2 ${isDay ? 'text-sky-700/80 hover:text-sky-950' : 'text-cyan-200/75 hover:text-white'}`}
+                >
+                  合集主页 →
+                </a>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {sortedCollections.length > 0 ? (
+          <div className={compact ? 'grid max-h-36 grid-cols-2 gap-1.5 overflow-y-auto' : 'flex max-h-64 flex-col gap-1 overflow-y-auto'}>
+            {/* 严格按物理从顶到底（L5 顶层 -> L4 上层 -> L3 中层 -> L2 下层 -> L1 底层）排列，中层正好在第 3 行正中 */}
+            {SHELF_TOP_DOWN_ORDER.map((shelfIndex) => {
+              const collection = getCollectionForShelfIndex(shelfIndex, sortedCollections);
+              if (!collection) return null;
+              const effectiveArticles = resolveEffectiveArticles(collection);
+              const firstBookId = effectiveArticles.length > 0 ? makeDynamicBookId(shelfIndex, 0) : null;
+              const isActive = parsedActive?.shelfIndex === shelfIndex;
+              const isPinned = parsedPinned?.shelfIndex === shelfIndex;
+              const visual = resolveCollectionVisual(collection, variant);
+
+              return (
+                <div
+                  key={`shelf-${shelfIndex}-${collection.id}`}
+                  onMouseEnter={() => { if (firstBookId) onHoverNode(firstBookId); }}
+                  onMouseLeave={() => { if (firstBookId) onHoverNode(null); }}
+                  className={`flex items-center justify-between gap-2 border px-2 py-1.5 transition ${
+                    isActive
+                      ? isDay
+                        ? 'border-sky-500/75 bg-sky-100/90 text-sky-950 shadow-[0_0_16px_rgba(14,165,233,0.18)]'
+                        : 'border-cyan-300/80 bg-cyan-300/16 text-cyan-50 shadow-[0_0_18px_rgba(34,211,238,0.22)]'
+                      : isDay
+                        ? 'border-sky-500/15 bg-white/55 text-sky-950/75 hover:border-sky-500/45 hover:bg-sky-50/85'
+                        : 'border-white/10 bg-white/[0.03] text-cyan-100/75 hover:border-cyan-300/45 hover:bg-cyan-200/10'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!firstBookId) {
+                        window.location.href = `/collections/${collection.slug}`;
+                        return;
+                      }
+                      onSelectNode(isPinned ? null : firstBookId);
+                    }}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                  >
+                    <span className={`shrink-0 rounded px-1 text-[9px] ${isDay ? 'bg-sky-500/12 text-sky-800' : 'bg-white/10 text-cyan-200/80'}`}>
+                      {SHELF_LABELS[shelfIndex]}
+                    </span>
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: visual.accentColor }}
+                    />
+                    <span className="truncate font-sans text-[11px] font-medium">{collection.title}</span>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className={`text-[9px] ${isDay ? 'text-sky-900/55' : 'text-cyan-200/55'}`}>
+                      {collection.articleCount}篇
+                    </span>
+                    <a
+                      href={`/collections/${collection.slug}`}
+                      className={`rounded border px-1 py-0.5 text-[9px] transition ${
+                        isDay
+                          ? 'border-sky-500/30 text-sky-800 hover:bg-sky-500 hover:text-white'
+                          : 'border-cyan-300/35 text-cyan-200 hover:bg-cyan-300 hover:text-[#050611]'
+                      }`}
+                    >
+                      进入
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+
+            {!compact && extraCollections.length > 0 ? (
+              <>
+                <div className={`mt-1.5 px-1 text-[9px] uppercase tracking-wider ${isDay ? 'text-sky-900/45' : 'text-cyan-200/45'}`}>
+                  更多合集 ({extraCollections.length})
+                </div>
+                {extraCollections.map((collection) => {
+                  const visual = resolveCollectionVisual(collection, variant);
+                  return (
+                    <a
+                      key={collection.id}
+                      href={`/collections/${collection.slug}`}
+                      className={`flex items-center justify-between gap-2 border px-2 py-1 text-[11px] transition ${
+                        isDay
+                          ? 'border-sky-500/12 bg-white/45 text-sky-950/70 hover:border-sky-500/45 hover:bg-sky-50/85'
+                          : 'border-white/8 bg-white/[0.02] text-cyan-100/70 hover:border-cyan-300/45 hover:bg-cyan-200/10'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: visual.accentColor }} />
+                        <span className="truncate font-sans">{collection.title}</span>
+                      </div>
+                      <span className={`shrink-0 text-[9px] ${isDay ? 'text-sky-900/50' : 'text-cyan-200/50'}`}>
+                        {collection.articleCount}篇 →
+                      </span>
+                    </a>
+                  );
+                })}
+              </>
+            ) : null}
+          </div>
+        ) : (
+          <div className={`px-1 py-2 text-[11px] ${isDay ? 'text-sky-900/60' : 'text-cyan-200/55'}`}>
+            暂无合集数据
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function ServerRackHud({
+  variant,
+  compact,
+  deployHistory,
+  hoveredNode,
+  selectedNode,
+  onHoverNode,
+  onSelectNode,
+}: {
+  variant: HomepageSceneVariant;
+  compact: boolean;
+  deployHistory: ReturnType<typeof useSceneActivityData>['deployHistory'];
+  hoveredNode: string | null;
+  selectedNode: string | null;
+  onHoverNode: (name: string | null) => void;
+  onSelectNode: (name: string | null) => void;
+}) {
+  const isDay = variant === 'day';
+  // GLB 中 server_drawer_01 在最底层 (y=0.19)，server_drawer_08 在最顶层 (y=1.59)，HUD 倒序排列以与 3D 机柜上下位置对齐
+  const nodes = Array.from({ length: 8 }, (_, offset) => {
+    const index = 7 - offset;
+    const nodeName = `server_drawer_${String(index + 1).padStart(2, '0')}`;
+    const record = deployHistory.at(index);
+    return { index, nodeName, record };
+  });
+
+  const getStatusDotClass = (status?: string) => {
+    if (status === 'failure') return 'bg-pink-500 shadow-[0_0_8px_rgba(236,72,153,0.85)]';
+    if (status === 'deploying') return 'animate-pulse bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]';
+    if (status === 'success') return isDay ? 'bg-sky-500 shadow-[0_0_6px_rgba(14,165,233,0.65)]' : 'bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.85)]';
+    return isDay ? 'bg-slate-400/60' : 'bg-slate-500/50';
+  };
+
+  return (
+    <aside
+      aria-label="服务器节点列表"
+      data-server-rack-hud
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={`pointer-events-auto absolute z-20 font-mono backdrop-blur transition-all duration-300 ${
+        compact
+          ? 'left-3 right-3 top-14'
+          : 'left-4 top-1/2 w-60 -translate-y-1/2 md:left-8'
+      }`}
+    >
+      <div className={`border p-2.5 ${
+        isDay
+          ? 'border-sky-500/30 bg-white/80 text-sky-950 shadow-[0_8px_28px_rgba(14,165,233,0.12)]'
+          : 'border-cyan-300/30 bg-[#050611]/78 text-cyan-100 shadow-[0_0_32px_rgba(0,240,255,0.14)]'
+      }`}>
+        <div className="mb-2 flex items-center justify-between gap-2 px-1">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.22em]">SERVER RACK / 08</span>
+          <span className={`text-[9px] ${isDay ? 'text-sky-900/55' : 'text-cyan-200/55'}`}>悬停预览 · 点击锁定</span>
+        </div>
+        <div className={compact ? 'grid grid-cols-2 gap-1.5' : 'flex flex-col gap-1'}>
+          {nodes.map(({ index, nodeName, record }) => {
+            const isHovered = hoveredNode === nodeName;
+            const isPinned = selectedNode === nodeName;
+            const isActive = isHovered || isPinned;
+
+            return (
+              <button
+                key={nodeName}
+                type="button"
+                onMouseEnter={() => onHoverNode(nodeName)}
+                onMouseLeave={() => onHoverNode(null)}
+                onClick={() => onSelectNode(isPinned ? null : nodeName)}
+                className={`flex w-full cursor-pointer items-center justify-between gap-2 border px-2 py-1.5 text-left transition ${
+                  isActive
+                    ? isDay
+                      ? 'border-sky-500/75 bg-sky-100/90 text-sky-950 shadow-[0_0_16px_rgba(14,165,233,0.18)]'
+                      : 'border-cyan-300/80 bg-cyan-300/16 text-cyan-50 shadow-[0_0_18px_rgba(34,211,238,0.22)]'
+                    : isDay
+                      ? 'border-sky-500/15 bg-white/55 text-sky-950/75 hover:border-sky-500/45 hover:bg-sky-50/85'
+                      : 'border-white/10 bg-white/[0.03] text-cyan-100/75 hover:border-cyan-300/45 hover:bg-cyan-200/10'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${getStatusDotClass(record?.status)}`} />
+                  <span className="shrink-0 text-[10px] font-semibold">N{String(index + 1).padStart(2, '0')}</span>
+                  <span className={`truncate text-[10px] ${isDay ? 'text-sky-900/65' : 'text-cyan-100/65'}`}>
+                    {record ? record.version : 'STANDBY'}
+                  </span>
+                </div>
+                <span className={`shrink-0 text-[9px] uppercase ${
+                  isPinned
+                    ? isDay ? 'text-sky-700 font-semibold' : 'text-cyan-200 font-semibold'
+                    : isDay ? 'text-sky-900/45' : 'text-cyan-200/40'
+                }`}>
+                  {isPinned ? 'PIN' : record?.commit?.slice(0, 6) ?? '--'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </aside>
   );
 }
 
@@ -959,11 +1984,16 @@ export default function LoadedSceneBanner({
   // 仅在使用内置东八区实时日光（首页）且日间模式开启时，每 30 秒刷新太阳位置
   useEffect(() => {
     if (sunLab || !enableRealtimeSun || variant !== 'day' || !realtimeSunEnabled) return;
-    setClockTick(new Date());
+    const immediateTimer = window.setTimeout(() => {
+      setClockTick(new Date());
+    }, 0);
     const timer = window.setInterval(() => {
       setClockTick(new Date());
     }, 30_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(immediateTimer);
+      window.clearInterval(timer);
+    };
   }, [sunLab, enableRealtimeSun, variant, realtimeSunEnabled]);
 
   const effectiveSunLab = useMemo<SunLabConfig | undefined>(() => {
@@ -989,6 +2019,11 @@ export default function LoadedSceneBanner({
   const [fps, setFps] = useState(0);
   const [activeFocus, setActiveFocus] = useState<FocusKey>('default');
   const [interactive, setInteractive] = useState(false);
+  const [hoveredBookNode, setHoveredBookNode] = useState<string | null>(null);
+  const [selectedBookNode, setSelectedBookNode] = useState<string | null>(null);
+  const [hoveredServerNode, setHoveredServerNode] = useState<string | null>(null);
+  const [selectedServerNode, setSelectedServerNode] = useState<string | null>(null);
+  const rightDraggedRef = useRef(false);
   const [focusPresets, setFocusPresets] = useState<Record<FocusKey, FocusPreset>>({ default: DEFAULT_FOCUS } as Record<FocusKey, FocusPreset>);
   const { commits, deployHistory } = useSceneActivityData();
   const screenData = useMonitorScreenData(posts, commits, deployHistory);
@@ -1044,15 +2079,47 @@ export default function LoadedSceneBanner({
   const handleFocusSelect = useCallback((key: FocusKey) => {
     setInteractive(false);
     setActiveFocus(key);
-  }, []);
+    setHoveredServerNode(null);
+    setHoveredBookNode(null);
+    if (key === 'server') {
+      setSelectedBookNode(null);
+      setSelectedServerNode((current) => {
+        if (current) return current;
+        const priorityIndex = deployHistory.findIndex((item) => item.status === 'deploying' || item.status === 'failure');
+        const targetIndex = priorityIndex >= 0 && priorityIndex < 8 ? priorityIndex : 0;
+        return `server_drawer_${String(targetIndex + 1).padStart(2, '0')}`;
+      });
+    } else if (key === 'bookshelf') {
+      setSelectedServerNode(null);
+      setSelectedBookNode((current) => {
+        if (current) return current;
+        const sorted = sortCollectionsForShelf(collections);
+        const topCol = sorted[0];
+        return topCol && resolveEffectiveArticles(topCol).length > 0
+          ? makeDynamicBookId(SHELF_NORMAL_ORDER[0], 0)
+          : null;
+      });
+    } else {
+      setSelectedServerNode(null);
+      setSelectedBookNode(null);
+    }
+  }, [collections, deployHistory]);
 
   const returnToOverview = useCallback(() => {
     setInteractive(false);
     setActiveFocus('default');
+    setHoveredServerNode(null);
+    setSelectedServerNode(null);
+    setHoveredBookNode(null);
+    setSelectedBookNode(null);
   }, []);
 
   const enterFreeExplore = useCallback(() => {
     setInteractive(true);
+    setHoveredServerNode(null);
+    setSelectedServerNode(null);
+    setHoveredBookNode(null);
+    setSelectedBookNode(null);
   }, []);
 
   const handleSceneDoubleClick = useCallback(() => {
@@ -1081,6 +2148,10 @@ export default function LoadedSceneBanner({
     if (isDefaultMode) return;
     const handleContextMenu = (event: MouseEvent) => {
       event.preventDefault();
+      if (rightDraggedRef.current) {
+        rightDraggedRef.current = false;
+        return;
+      }
       returnToOverview();
     };
     window.addEventListener('contextmenu', handleContextMenu);
@@ -1107,7 +2178,7 @@ export default function LoadedSceneBanner({
 
   return (
     <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间">
-      <div data-fps-canvas className="absolute inset-0 cursor-crosshair transition-opacity duration-1000" style={{ opacity: sceneReady ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
+      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-1000" style={{ opacity: sceneReady ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary>
           <Canvas shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
             <Scene
@@ -1125,9 +2196,18 @@ export default function LoadedSceneBanner({
               activeFocus={activeFocus}
               interactive={interactive}
               focusPresets={focusPresets}
+              hoveredBookNode={hoveredBookNode}
+              selectedBookNode={selectedBookNode}
+              onHoverBookNode={setHoveredBookNode}
+              onSelectBookNode={setSelectedBookNode}
+              hoveredServerNode={hoveredServerNode}
+              selectedServerNode={selectedServerNode}
+              onHoverServerNode={setHoveredServerNode}
+              onSelectServerNode={setSelectedServerNode}
               onFocusReady={handleFocusReady}
               onFocusSelect={handleFocusSelect}
               onFreeExplore={enterFreeExplore}
+              onRightDragMark={() => { rightDraggedRef.current = true; }}
               onFpsUpdate={setFps}
               heroVisible={heroVisible}
             />
@@ -1195,6 +2275,30 @@ export default function LoadedSceneBanner({
         onReturnOverview={returnToOverview}
         onFreeExplore={enterFreeExplore}
       />
+
+      {sceneReady && activeFocus === 'bookshelf' && !interactive ? (
+        <BookshelfHud
+          variant={variant}
+          compact={compactHotspots}
+          collections={collections}
+          hoveredNode={hoveredBookNode}
+          selectedNode={selectedBookNode}
+          onHoverNode={setHoveredBookNode}
+          onSelectNode={setSelectedBookNode}
+        />
+      ) : null}
+
+      {sceneReady && activeFocus === 'server' && !interactive ? (
+        <ServerRackHud
+          variant={variant}
+          compact={compactHotspots}
+          deployHistory={deployHistory}
+          hoveredNode={hoveredServerNode}
+          selectedNode={selectedServerNode}
+          onHoverNode={setHoveredServerNode}
+          onSelectNode={setSelectedServerNode}
+        />
+      ) : null}
 
       {showScrollCue ? (
         <button type="button" onClick={scrollToPosts} className={`absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 cursor-pointer flex-col items-center gap-2 bg-transparent text-center transition-colors ${night ? 'text-cyan-100/65 hover:text-cyan-50' : 'text-sky-950/60 hover:text-sky-950'}`} aria-label="查看文章列表">
