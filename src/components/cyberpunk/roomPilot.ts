@@ -19,6 +19,7 @@ export type RoomPilot = Model & Lighting & { variant: HomepageSceneVariant };
 export interface PilotLightingOverrides {
   directDiffuseMix?: number;
   bakedScale?: number;
+  themeVariant?: HomepageSceneVariant;
 }
 
 // 复用 Three.js 标准材质的法线、高光和环境反射，默认只替换静态漫反射；
@@ -72,7 +73,8 @@ function prepareModel(scene: THREE.Group, config: Manifest): Model {
 }
 
 export function applyPilotLighting(pilot: RoomPilot, overrides?: PilotLightingOverrides) {
-  const { receivers, fixture, light, environment, intensity, variant } = pilot;
+  const { receivers, fixture, light, environment, intensity } = pilot;
+  const activeVariant = overrides?.themeVariant ?? pilot.variant;
   const directDiffuseMix = overrides?.directDiffuseMix ?? 0;
   const bakedScale = overrides?.bakedScale ?? 1;
   for (const material of receivers) {
@@ -85,7 +87,7 @@ export function applyPilotLighting(pilot: RoomPilot, overrides?: PilotLightingOv
     material.needsUpdate = true;
   }
   fixture.emissive.set('#20dfff');
-  fixture.emissiveIntensity = variant === 'night' ? 2.4 : 0;
+  fixture.emissiveIntensity = activeVariant === 'night' ? 2.4 : 0;
 }
 
 // 一个 Canvas 生命周期内最多缓存一份模型和两套光照，卸载时释放全部资源。
@@ -105,12 +107,34 @@ function createPilotLoader() {
   async function fetchAsset(asset: Asset) {
     // 拼接内容哈希作为版本查询参数，避免 CDN / 浏览器旧缓存与新 manifest 的 SRI 校验冲突。
     const version = encodeURIComponent(asset.integrity.replace(/^sha256-/, '').slice(0, 12));
-    const response = await fetch(`/models/room-pilot/v1/${asset.file}?v=${version}`, {
-      signal,
-      integrity: asset.integrity,
-    });
-    if (!response.ok) throw new Error(`${asset.file} HTTP ${response.status}`);
-    return response;
+    const url = `/models/room-pilot/v1/${asset.file}?v=${version}`;
+    const retryDelays = [400, 1000, 2000];
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+      signal.throwIfAborted();
+      try {
+        const response = await fetch(url, {
+          signal,
+          integrity: asset.integrity,
+        });
+        if (!response.ok) throw new Error(`${asset.file} HTTP ${response.status}`);
+        return response;
+      } catch (error: unknown) {
+        if (signal.aborted) throw error;
+        lastError = error;
+        const delay = retryDelays[attempt];
+        if (delay === undefined) break;
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(resolve, delay);
+          signal.addEventListener('abort', () => {
+            window.clearTimeout(timer);
+            reject(signal.reason);
+          }, { once: true });
+        });
+      }
+    }
+    throw lastError;
   }
 
   async function loadTexture(asset: Manifest['day']['light']) {

@@ -625,9 +625,16 @@ function SceneModel({
   }, [scene, realtimeSunActive]);
 
   useLayoutEffect(() => {
-    const overrides = realtimeSunActive
-      ? { directDiffuseMix: 1, bakedScale: bakedAmbientScale }
-      : undefined;
+    const lightmapMatched = pilot.variant === variant;
+    const overrides = !lightmapMatched
+      ? {
+          directDiffuseMix: 0.78,
+          bakedScale: variant === 'night' ? 0.12 : 0.45,
+          themeVariant: variant,
+        }
+      : realtimeSunActive
+        ? { directDiffuseMix: 1, bakedScale: bakedAmbientScale, themeVariant: variant }
+        : { themeVariant: variant };
     return applySceneVariantMaterials(scene, variant, pilot, overrides);
   }, [scene, variant, pilot, realtimeSunActive, bakedAmbientScale]);
 
@@ -1977,7 +1984,8 @@ export default function LoadedSceneBanner({
   overlayPanel,
 }: LoadedSceneBannerProps) {
   const pilot = useRoomPilot(requested);
-  const variant = pilot?.variant ?? requested;
+  // 立即响应用户切换的昼夜主题（不再被尚未完成拉取的旧 pilot.variant 锁死）
+  const variant = requested;
   const [realtimeSunEnabled, setRealtimeSunEnabled] = useState(true);
   const [clockTick, setClockTick] = useState<Date>(() => new Date());
 
