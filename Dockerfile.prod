@@ -20,8 +20,10 @@ COPY package.json pnpm-lock.yaml* ./
 # 准备 pnpm（根据 packageManager 字段自动安装指定版本）
 RUN pnpm --version
 
-# 安装生产依赖
-RUN pnpm install --frozen-lockfile --prod=false
+# 安装生产依赖（pnpm store 走缓存挂载，lockfile 变化时复用已下载的包）
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm-store \
+    pnpm config set store-dir /pnpm-store && \
+    pnpm install --frozen-lockfile --prod=false
 
 
 # ===== 阶段 2: 构建应用 =====
@@ -59,7 +61,8 @@ ENV REDIS_DB=${REDIS_DB}
 RUN pnpm prisma generate
 
 # 预生成数量从系统配置读取
-RUN start=$(date +%s) && pnpm build && \
+RUN --mount=type=cache,id=next-cache,target=/app/.next/cache \
+    start=$(date +%s) && pnpm build && \
     echo "NEXT_BUILD_SECONDS=$(($(date +%s) - start))" && \
     echo "NEXT_STANDALONE_KIB=$(du -sk .next/standalone | cut -f1)" && \
     echo "NEXT_STATIC_KIB=$(du -sk .next/static | cut -f1)" && \
