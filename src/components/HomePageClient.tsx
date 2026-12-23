@@ -18,6 +18,7 @@ interface HomePageClientProps {
 
 // 滚动位置缓存键名
 const SCROLL_CACHE_KEY = 'home_scroll_position';
+export const HOME_LOAD_MORE_SCROLL_CACHE_KEY = 'home_load_more_scroll_position';
 
 function Homepage3DBannerFallback() {
   return (
@@ -145,6 +146,18 @@ export default function HomePageClient({
       cancelAnimationFrame(frame);
     };
   }, [restoreScroll]);
+
+  useEffect(() => {
+    const savedScroll = sessionStorage.getItem(HOME_LOAD_MORE_SCROLL_CACHE_KEY);
+    if (savedScroll === null) return;
+
+    sessionStorage.removeItem(HOME_LOAD_MORE_SCROLL_CACHE_KEY);
+    const scrollY = Number.parseInt(savedScroll, 10);
+    if (!Number.isFinite(scrollY)) return;
+
+    const frame = requestAnimationFrame(() => window.scrollTo(0, scrollY));
+    return () => cancelAnimationFrame(frame);
+  }, [posts.length]);
 
   return (
     <div className="bg-background-light dark:bg-[#050611]">
