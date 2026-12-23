@@ -1,0 +1,116 @@
+{
+  "sourceIntegrity": "sha256-W5spb1Y8+IryY26pe2GplxPIWG0cqnnqEttxipcXR/w=",
+  "parts": [
+    {
+      "id": "floor",
+      "file": "floor.glb",
+      "bytes": 27772,
+      "integrity": "sha256-bnvWcT/UYM2my9gE8j12EQwVw8mI9uCRx4Xgh50YEZ4=",
+      "images": []
+    },
+    {
+      "id": "walls",
+      "file": "walls.glb",
+      "bytes": 165548,
+      "integrity": "sha256-MEy2QyVBmNdpYSWMApYYzmH3CIqeRPhKLdZqBhtUkLQ=",
+      "images": [
+        "NW_Boards-ec74642deb.png",
+        "NW_Oak-ab8e3b1769.png"
+      ]
+    },
+    {
+      "id": "living",
+      "file": "living.glb",
+      "bytes": 844036,
+      "integrity": "sha256-j6k5Iqqn6jmlN+jBGNLr9ItS3CJcO4t5ihxxYpLQTP8=",
+      "images": []
+    },
+    {
+      "id": "desk",
+      "file": "desk.glb",
+      "bytes": 384872,
+      "integrity": "sha256-xip+CjcYH8HJGuHGOB0qbrfUisWpeM76cLsmCEKuGEk=",
+      "images": [
+        "codex-74b0fcb41d.png",
+        "deepseek-43135a6802.png",
+        "hermes-0675020231.png",
+        "NW_Oak-ab8e3b1769.png"
+      ]
+    },
+    {
+      "id": "server",
+      "file": "server.glb",
+      "bytes": 623996,
+      "integrity": "sha256-/CritzvY8o/2aafIrP7r1iCRq2Bb3sFOFpilL0IIpDI=",
+      "images": [
+        "NW_Vent-97ad0a49bb.png"
+      ]
+    },
+    {
+      "id": "library",
+      "file": "library.glb",
+      "bytes": 2407880,
+      "integrity": "sha256-3HywHvdaUZjRWzq7OpEuL5MovVdtwTEkGUwic9tvJsI=",
+      "images": []
+    },
+    {
+      "id": "sleep",
+      "file": "sleep.glb",
+      "bytes": 1786380,
+      "integrity": "sha256-1F9ajp9vbT3Er0+auFFNMtHlpd1QT3YLZLCeSVy4GzI=",
+      "images": []
+    },
+    {
+      "id": "details",
+      "file": "details.glb",
+      "bytes": 917252,
+      "integrity": "sha256-gE0DVOL81YBhpZWnBhqTGK2zrsX7Zb5cFIvlGMqW2jk=",
+      "images": [
+        "NW_Weave-e74aa52d35.png",
+        "NW_JavaLogo-e3b7a676b3.png"
+      ]
+    }
+  ],
+  "images": {
+    "NW_Boards-ec74642deb.png": {
+      "file": "NW_Boards-ec74642deb.png",
+      "bytes": 599235,
+      "integrity": "sha256-7HRkLevJ6grHyvEK/pCsD+rR2/FKjuqhC1M1Ncy38UU="
+    },
+    "NW_Oak-ab8e3b1769.png": {
+      "file": "NW_Oak-ab8e3b1769.png",
+      "bytes": 602848,
+      "integrity": "sha256-q447F2lSfGI+bodQ5xrPNgFvIFeYldJ40XBn7OW0Muo="
+    },
+    "codex-74b0fcb41d.png": {
+      "file": "codex-74b0fcb41d.png",
+      "bytes": 101751,
+      "integrity": "sha256-dLD8tB2Io9ouwl12hp7eFmbd07VzDay1+n1TgUr//x8="
+    },
+    "deepseek-43135a6802.png": {
+      "file": "deepseek-43135a6802.png",
+      "bytes": 115192,
+      "integrity": "sha256-QxNaaAJ/eR/gqwYjZlEckx6FC1BcqPs9DFTIP/clyRA="
+    },
+    "hermes-0675020231.png": {
+      "file": "hermes-0675020231.png",
+      "bytes": 67169,
+      "integrity": "sha256-BnUCAjEj+Q+eA5uOjI8gYMXO3ODzX2WApmob5NsbKmE="
+    },
+    "NW_Weave-e74aa52d35.png": {
+      "file": "NW_Weave-e74aa52d35.png",
+      "bytes": 24470,
+      "integrity": "sha256-50qlLTX9pyXOgPU0ztGOPA62PPjKq3K3UhlaZke20os="
+    },
+    "NW_Vent-97ad0a49bb.png": {
+      "file": "NW_Vent-97ad0a49bb.png",
+      "bytes": 1845,
+      "integrity": "sha256-l60KSbs5Ib68WPY5tHZRS8EHG9Ae7UWbLziqcj0vXB4="
+    },
+    "NW_JavaLogo-e3b7a676b3.png": {
+      "file": "NW_JavaLogo-e3b7a676b3.png",
+      "bytes": 26024,
+      "integrity": "sha256-47emdrOhFcwG5Gt4U/dE0odGyVg61PcRL2iTt4yTw7I="
+    }
+  }
+}
