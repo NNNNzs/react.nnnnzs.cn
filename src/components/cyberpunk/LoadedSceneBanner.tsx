@@ -891,8 +891,6 @@ function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
   const pointer = useRef(new THREE.Vector2());
   const size = useThree((state) => state.size);
 
-  const pose = useMemo(() => resolveResponsiveCameraPose(DEFAULT_FOCUS, size.width, size.height), [size.width, size.height]);
-
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
       pointer.current.set(
@@ -905,6 +903,7 @@ function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
   }, []);
 
   useFrame(({ camera }) => {
+    const pose = resolveResponsiveCameraPose(DEFAULT_FOCUS, size.width, size.height);
     const parallax = !reducedMotion && size.width >= 768;
     const targetX = pose.position[0] + (parallax ? pointer.current.x * 0.2 : 0);
     const targetY = pose.position[1] + (parallax ? pointer.current.y * 0.1 : 0);
@@ -1390,9 +1389,7 @@ function Scene({
     <>
       <color attach="background" args={[preset.background]} />
       <ExteriorEnvironment variant={variant} />
-      <fog attach="fog" args={activeFocus === 'default' && !interactive
-        ? [preset.scene.fogColor, 48, 85]
-        : [preset.scene.fogColor, preset.scene.fogNear, preset.scene.fogFar]} />
+      <fog attach="fog" args={[preset.scene.fogColor, preset.scene.fogNear, preset.scene.fogFar]} />
       <RendererTuning variant={variant} />
       {realtimeSunActive && sunLab ? (
         <SunLabLights config={sunLab} />
@@ -1472,15 +1469,15 @@ function HeroInterfaceOverlay({
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
       {!hideHeroText ? (
         <div className="absolute inset-0 transition-transform duration-700 ease-in-out" style={{ transform: isDefaultMode ? 'none' : 'translateX(-100%)' }}>
-          <div className="cyberpunk-hero-atmosphere room-exterior-atmosphere" />
+          <div className="cyberpunk-hero-atmosphere" />
           {!isDay ? <div className="cyberpunk-scanline" /> : null}
-          <div className={`room-exterior-copy absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 translate-y-0 opacity-100`}>
+          <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 translate-y-0 opacity-100`}>
             <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65 md:mb-4">
               <span className="cyberpunk-kicker">{isDay ? 'NEON NOMAD / DAYLIGHT NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
               <span className="h-px w-10 bg-sky-500/40 dark:bg-cyan-300/40" />
               <span>{isDay ? 'SUNLIT SESSION' : '2147 RAIN SESSION'}</span>
             </div>
-            <h1 className="cyberpunk-hero-title room-exterior-title">
+            <h1 className="cyberpunk-hero-title">
               <span className="block">{homepageSeoCopy.siteName}</span>
               <span className="mt-3 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:mt-4 md:text-xl">
                 {homepageSeoCopy.heading}

@@ -146,16 +146,16 @@ node --test scripts/blender/room-assembly.test.cjs
 
 本地按常规方式运行博客，在首页或 `/preview/room` 关闭浏览器缓存、限制网络速度。检查地板先出现、持续可读的标题、已加载分区能够聚焦、退出后回到总览；可单独阻断一个分片再重试，核对已加载的房间仍保留。减少动态效果偏好下不播放扫描显影。
 
-### 房外远景与默认取景
+### 房外远景与原有室内机位
 
 [ExteriorEnvironment](../../../src/components/cyberpunk/ExteriorEnvironment.tsx) 在 WebGL 准备好时就画 360° 城市、薄雾和透视网格，不等任何 GLB。昼夜共享确定性楼群轮廓，夜间增加少量窗灯和房间底座环。窗洞直接看同一座城市，不再单铺一张窗景。远景用一个背景绘制调用和运行时画布纹理；不用下载新图片，不参与拾取。原有光照、共享材质图片仍会按需请求。
 
-[roomCamera](../../../src/components/cyberpunk/roomCamera.ts) 只为默认总览适配房间边界：横屏房间靠右、文字在左，竖屏为上方标题和下方热点栏留空。五个室内聚焦机位保留。首屏蓝图、城景、分片几何、烘焙光照的就绪是不同阶段，不要把其中一个等同于“全屋已加载”。
+保留[原有相机](../../../src/components/cyberpunk/roomCamera.ts)：桌面、手机默认都从房内观察；透过真实窗洞及房间开口能看到远景。五个分区镜头、桌面热点、移动端导航与首屏文字布局沿用原实现。首屏蓝图、城景、分片几何、烘焙光照的就绪是不同阶段，不要把其中一个等同于“全屋已加载”。
 
 ### 书架与回归
 
 `library.glb` 到达前不要依赖已缓存的书架节点。没有真实文章列表、书架层位置未就绪，或对应层的动态书籍还没挂载时，保留 Blender 原书。只有已挂载真实文章书的对应层才替换静态书；移除后恢复。不根据合集的文章总数伪造书，不要求读者刷新。
 
 - 资产一致性：`node --test scripts/blender/room-assembly.test.cjs`；队列、相机、书架分别见 `src/components/cyberpunk/{roomAssemblyQueue,roomCamera,bookshelfVisibility}.test.ts`，安装项目依赖后可用 `pnpm exec tsx --test src/components/cyberpunk/roomCamera.test.ts src/components/cyberpunk/bookshelfVisibility.test.ts` 检查后两项。
-- 2026-12-23 分支验证：4 个相机和 4 个书架用例通过，包括用真实拆分的 `library.glb` 验证挂载与恢复。在隔离 Chromium 阻断全部模型时，0/8 已能看到文字与城景。以上不能替代真机首次加载、生产 CDN 缓存/性能、或线上文章点击验收。
+- 2026-12-23 分支验证：相机沿用室内机位回归，书架的 4 个用例通过，包括用真实拆分的 `library.glb` 验证挂载与恢复。在隔离 Chromium 阻断全部模型时，0/8 已能看到文字与城景。以上不能替代真机首次加载、生产 CDN 缓存/性能、或线上文章点击验收。
 - 手工复核：新窗口禁用缓存，延迟地板和书架请求，分别确认“0/8 有城景”“地板先出现”“无需刷新即有书”；切换昼夜时观察窗洞与远景是否连续、Network 是否重复下载几何；手机点书架并返回总览，最后滚动到文章列表。
