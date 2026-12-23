@@ -1,0 +1,127 @@
+.button {
+  --accent: #2563eb;
+  --surface: var(--color-card-light);
+  --edge: var(--color-border-light);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  width: min(100%, 196px);
+  height: 48px;
+  border-radius: 999px;
+  color: #475569;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.button[data-variant='night'] {
+  --accent: #67e8f9;
+  --surface: rgb(34 211 238 / 8%);
+  --edge: rgb(103 232 249 / 45%);
+  width: min(100%, 320px);
+  height: 52px;
+  border-radius: 0;
+  color: #cffafe;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+}
+
+.button:enabled:hover {
+  color: var(--accent);
+  --edge: var(--accent);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.button:disabled {
+  cursor: progress;
+}
+
+.outline {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.track {
+  fill: var(--surface);
+  stroke: var(--edge);
+  transition: stroke 180ms;
+}
+
+.progress,
+.glow {
+  animation: trace linear forwards;
+  animation-duration: inherit;
+}
+
+.progress {
+  stroke-width: 1.75;
+  stroke-dasharray: 100 100;
+  stroke-dashoffset: 100;
+  filter: drop-shadow(0 0 3px var(--accent));
+}
+
+.glow {
+  stroke-width: 4;
+  stroke-dasharray: 0.4 99.6;
+  filter: drop-shadow(0 0 4px var(--accent)) drop-shadow(0 0 2px var(--accent));
+  animation-name: orbit;
+}
+
+@keyframes trace {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes orbit {
+  to { stroke-dashoffset: -100; }
+}
+
+.seconds {
+  color: var(--accent);
+  font: 600 0.8125rem var(--font-mono);
+  letter-spacing: 0;
+}
+
+.dots {
+  display: inline-flex;
+  gap: 4px;
+  color: var(--accent);
+}
+
+.dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 900ms ease-in-out infinite;
+}
+
+.dots i:nth-child(2) { animation-delay: 120ms; }
+.dots i:nth-child(3) { animation-delay: 240ms; }
+
+@keyframes pulse {
+  0%, 60%, 100% { opacity: 0.35; }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress, .glow, .dots i { animation: none; }
+  .glow { display: none; }
+  .progress { stroke-dashoffset: 0; filter: none; }
+}

@@ -49,6 +49,10 @@ export const homeFeedCopy = defineStyleCopy({
     day: '加载更多文章',
     night: '同步更多文章日志',
   },
+  loadingMore: {
+    day: '正在加载文章',
+    night: 'SYNCING LOGS',
+  },
   complete: {
     day: '已加载全部文章',
     night: 'LOG STREAM COMPLETE',

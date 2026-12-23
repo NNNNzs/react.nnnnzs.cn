@@ -509,27 +509,6 @@ body {
   color: rgba(255, 77, 173, 0.86);
 }
 
-.dark .cyberpunk-log-button {
-  position: relative;
-  min-width: min(100%, 320px);
-  overflow: hidden;
-  clip-path: polygon(20px 0, calc(100% - 20px) 0, 100% 50%, calc(100% - 20px) 100%, 20px 100%, 0 50%);
-}
-
-.dark .cyberpunk-log-button::before {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  content: "";
-  background: linear-gradient(90deg, transparent, rgba(103, 232, 249, 0.22), transparent);
-  transform: translateX(-120%);
-  transition: transform 360ms ease;
-}
-
-.dark .cyberpunk-log-button:hover::before {
-  transform: translateX(120%);
-}
-
 @media (min-width: 768px) {
   .dark .cyberpunk-log-feed--active::before {
     display: block;

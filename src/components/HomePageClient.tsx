@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import HomeLoadMoreButton from '@/components/HomeLoadMoreButton';
 import PostListItem from '@/components/PostListItem';
 import type { Post } from '@/types';
 import type { BookshelfCollection } from '@/components/cyberpunk/furniture/types';
@@ -12,7 +13,7 @@ import { useStyleVariant } from '@/lib/site-style/useStyleVariant';
 interface HomePageClientProps {
   posts: Post[];
   hasMore: boolean;
-  onLoadMore: () => void;
+  onLoadMore: (trigger: 'click' | 'auto') => void;
   collections: BookshelfCollection[];
 }
 
@@ -217,13 +218,11 @@ export default function HomePageClient({
         {/* 加载更多 */}
         {hasMore && posts.length > 0 && (
           <div className="mb-10 flex justify-center px-4 pt-6 md:px-6">
-            <button
-              className="cyberpunk-log-button cursor-pointer rounded-full border border-border-light bg-card-light px-8 py-3 text-sm font-medium text-text-muted-light shadow-sm transition-all hover:border-primary hover:text-primary hover:shadow-md dark:rounded-none dark:border-cyan-300/45 dark:bg-cyan-300/[0.08] dark:px-10 dark:py-4 dark:font-mono dark:text-xs dark:font-semibold dark:uppercase dark:tracking-[0.34em] dark:text-cyan-100/80 dark:shadow-[0_0_28px_rgba(34,211,238,0.08)] dark:hover:border-cyan-200/70 dark:hover:bg-cyan-200/[0.12] dark:hover:text-cyan-50"
-              onClick={onLoadMore}
-              aria-label={selectStyleText(homeFeedCopy.loadMoreAriaLabel, styleVariant)}
-            >
-              {selectStyleText(homeFeedCopy.loadMore, styleVariant)}
-            </button>
+            <HomeLoadMoreButton
+              key={posts.length}
+              variant={styleVariant}
+              onLoadMore={onLoadMore}
+            />
           </div>
         )}
 
