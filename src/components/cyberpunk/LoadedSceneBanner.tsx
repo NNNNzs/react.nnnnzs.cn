@@ -18,7 +18,7 @@ import { HOMEPAGE_THEME_PRESETS } from './theme';
 import { isStaticShelfBook, measureShelfPlanes, resolveEffectiveArticles, showMountedShelfBooks } from './bookshelfVisibility';
 import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
 import RoomTransferPortal from './RoomTransferPortal';
-import RainEffect from './RainEffect';
+import OutdoorRain from './OutdoorRain';
 import SceneLights from './SceneLights';
 import ExteriorEnvironment from './ExteriorEnvironment';
 import { applyPilotLighting, useRoomPilot } from './roomPilot';
@@ -1416,7 +1416,7 @@ function Scene({
       <CursorSteeredCameraControls enabled={interactive} onActivate={onFreeExplore} onRightDragMark={onRightDragMark} />
       <CameraBounds enabled={interactive} />
       <RendererStatsLogger onFpsUpdate={onFpsUpdate} />
-      {pilot?.parts.some(p => p.id === 'walls') && night && !reducedMotion ? <RainEffect count={240} enabled={heroVisible} onGlass /> : null}
+      {night && !reducedMotion ? <OutdoorRain enabled={heroVisible} /> : null}
       <EffectComposer multisampling={8}>
         <Bloom intensity={preset.postProcessing.bloomIntensity} luminanceThreshold={preset.postProcessing.bloomThreshold} luminanceSmoothing={preset.postProcessing.bloomSmoothing} mipmapBlur />
         <Vignette darkness={preset.postProcessing.vignetteDarkness} offset={0.1} />

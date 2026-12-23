@@ -117,18 +117,13 @@ const fragmentShader = `
     float extent=(1.-smoothstep(10.,42.,r))*smoothstep(.009,.075,-dir.y)*step(0.,cameraPosition.y+.30);
     vec3 ink=mix(vec3(.85,.95,1.),vec3(.06,.46,.68),night);
     col=mix(col,ink,lines*extent*mix(.28,.29,night));
-    float ring=abs(r-5.35);
-    float edge=1.-smoothstep(.008,.008+max(fwidth(r)*1.3,.006),ring);
-    float glow=.16*exp(-ring*15.);
-    vec3 neon=mix(vec3(.13,.68,.92),vec3(.66,.23,.65),smoothstep(-2.,4.,p.x));
-    col=mix(col,neon,night*extent*min(.72,edge*.64+glow));
     gl_FragColor=vec4(col,1.);
     #include <colorspace_fragment>
   }`;
 
 const ignorePointer = () => {};
 
-/** 单个背景 draw call：天空、三层城市、雾、透视地面及夜间环带，无动画循环。 */
+/** 单个背景 draw call：天空、三层城市、雾及透视地面，无动画循环。 */
 export default function ExteriorEnvironment({ variant }: {variant: HomepageSceneVariant}) {
   const texture = useMemo(() => paintHorizon(variant),[variant]);
   const uniforms = useMemo(() => ({
