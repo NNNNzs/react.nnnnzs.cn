@@ -2201,7 +2201,7 @@ export default function LoadedSceneBanner({
       {(!sceneReady || canvasFailed) && <RoomAssemblyBlueprint />}
       <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-300" style={{ opacity: sceneReady && !canvasFailed ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary onFailure={() => setCanvasFailed(true)}>
-          <Canvas shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
+          <Canvas onCreated={({ gl }) => { gl.localClippingEnabled = true; }} shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
             <Scene
               pilot={pilot}
               variant={variant}

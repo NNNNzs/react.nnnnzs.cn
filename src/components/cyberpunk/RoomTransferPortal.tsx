@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { AssemblyPart } from './roomPilot';
 
@@ -9,7 +9,6 @@ import type { AssemblyPart } from './roomPilot';
 export default function RoomTransferPortal({ part, night, reduced }: {
   part: AssemblyPart; night: boolean; reduced: boolean;
 }) {
-  const gl = useThree(s => s.gl);
   const group = useRef<THREE.Group>(null);
   const sweep = useRef<THREE.Mesh>(null);
   const dial = useRef<THREE.Group>(null);
@@ -19,7 +18,6 @@ export default function RoomTransferPortal({ part, night, reduced }: {
   const { center, radius, minY, height } = part.bounds;
   useLayoutEffect(() => {
     if (reduced || finished) return;
-    gl.localClippingEnabled = true;
     const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), minY - 0.012);
     const prior = new Map<THREE.Material, THREE.Plane[] | null>();
     part.scene.traverse(object => {
@@ -41,7 +39,7 @@ export default function RoomTransferPortal({ part, night, reduced }: {
     }
     state.current = { elapsed: 0, plane, restore };
     return () => { restore(); state.current = null; };
-  }, [finished, gl, height, minY, part, reduced]);
+  }, [finished, height, minY, part, reduced]);
   useFrame((_, dt) => {
     const fx = state.current;
     if (!fx || finished || reduced) return;
