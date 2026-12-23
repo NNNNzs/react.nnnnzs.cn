@@ -26,6 +26,7 @@ export default function ArticleInCollectionItem({
   return (
     <Link
       href={article.path || `/post/${article.id}`}
+      onNavigate={() => window.scrollTo(0, 0)}
       className={`block group ${className}`}
     >
       <div className="flex items-center gap-4 p-4 bg-white rounded-lg hover:shadow-md hover:bg-gray-50 transition-all dark:bg-slate-800 dark:hover:bg-slate-700">

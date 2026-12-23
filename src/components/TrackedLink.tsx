@@ -32,6 +32,9 @@ export default function TrackedLink({
       href={href}
       className={className}
       prefetch={prefetch}
+      onNavigate={() => {
+        if (href.startsWith('/post/')) window.scrollTo(0, 0);
+      }}
       onClick={() => trackGaEvent(eventName, eventParams)}
     >
       {children}

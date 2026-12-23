@@ -86,6 +86,7 @@ export default function CollectionHero({ collection, firstArticlePath }: Collect
         {firstArticlePath ? (
           <Link
             href={firstArticlePath}
+            onNavigate={() => window.scrollTo(0, 0)}
             className="mt-9 inline-flex items-center gap-3 border-b border-current pb-1 text-sm font-medium transition-colors hover:text-cyan-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 dark:hover:text-cyan-300"
           >
             {selectStyleText(collectionsCopy.startReading, variant)}

@@ -32,7 +32,7 @@ export default function PostCard({ post, listType, position }: PostCardProps) {
 
   return (
     <article className="group overflow-hidden rounded-lg bg-white shadow-sm transition-all hover:shadow-md dark:bg-slate-800">
-      <Link href={post.path || `/post/${post.id}`} onClick={handleCardClick} >
+      <Link href={post.path || `/post/${post.id}`} onNavigate={() => window.scrollTo(0, 0)} onClick={handleCardClick} >
         {/* 封面图片 */}
         <div className="relative h-48 w-full overflow-hidden bg-slate-200 dark:bg-slate-700">
           {post.cover ? (

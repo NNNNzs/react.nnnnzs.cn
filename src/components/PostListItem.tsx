@@ -62,7 +62,7 @@ function PostListItem({ post, index = 0, variant = "default", listType, position
 
       {/* 封面图片 - 2/5 */}
       <div className="cyberpunk-post-cover relative h-64 overflow-hidden md:h-auto md:w-2/5">
-        <Link href={post.path || "#"} prefetch={false} onClick={handleCardClick}>
+        <Link href={post.path || "#"} prefetch={false} onNavigate={() => window.scrollTo(0, 0)} onClick={handleCardClick}>
           <div className="relative w-full h-full">
             {post.cover ? (
               <Image
@@ -110,6 +110,7 @@ function PostListItem({ post, index = 0, variant = "default", listType, position
               href={post.path || "#"}
               title={post.title || ""}
               prefetch={false}
+              onNavigate={() => window.scrollTo(0, 0)}
               onClick={handleCardClick}
               className="text-text-main-light transition-colors group-hover:text-sky-700 dark:text-slate-100 dark:group-hover:text-cyan-100"
             >
