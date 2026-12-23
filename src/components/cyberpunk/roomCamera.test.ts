@@ -11,7 +11,7 @@ import {
 } from './roomCamera';
 import type { Vec3Tuple } from './roomCamera';
 
-test('desktop landscape viewports preserve baseline camera poses and 3D hotspot projection inside screen', () => {
+test('desktop exterior overview keeps 3D hotspots comfortably inside the viewport', () => {
   for (const [width, height] of [
     [1680, 759],
     [1440, 900],
@@ -22,12 +22,10 @@ test('desktop landscape viewports preserve baseline camera poses and 3D hotspot 
     assert.equal(getPortraitBlendFactor(width, height), 0);
 
     const overviewPose = resolveResponsiveCameraPose(DEFAULT_FOCUS, width, height);
-    assert.deepEqual(overviewPose.position, DEFAULT_FOCUS.position);
-    assert.deepEqual(overviewPose.target, DEFAULT_FOCUS.target);
-    assert.equal(overviewPose.fov, DEFAULT_FOCUS.fov);
 
     for (const key of FOCUS_KEYS) {
       const preset = FOCUS_PRESETS[key];
+      assert.deepEqual(resolveResponsiveCameraPose(preset, width, height), {position:preset.position, target:preset.target, fov:preset.fov});
       const projected = projectWorldToViewport(preset.marker, overviewPose, width, height);
       assert.ok(projected.depth > 0, `${key} should be in front of camera on ${width}x${height}`);
       assert.ok(
@@ -42,7 +40,7 @@ test('desktop landscape viewports preserve baseline camera poses and 3D hotspot 
   }
 });
 
-test('mobile and portrait viewports switch to compact hotspot dock and stay inside room bounds', () => {
+test('mobile and portrait viewports switch to compact hotspot dock and focused cameras stay inside room bounds', () => {
   for (const [width, height] of [
     [390, 844],
     [375, 667],
@@ -56,7 +54,7 @@ test('mobile and portrait viewports switch to compact hotspot dock and stay insi
       `${width}x${height} should activate compact bottom hotspot dock`,
     );
 
-    for (const preset of [DEFAULT_FOCUS, ...FOCUS_KEYS.map((key) => FOCUS_PRESETS[key])]) {
+    for (const preset of FOCUS_KEYS.map((key) => FOCUS_PRESETS[key])) {
       const pose = resolveResponsiveCameraPose(preset, width, height);
       // Camera stays inside room architecture [-3.6..3.6, 0.35..4.85, -3.65..3.65]
       assert.ok(pose.position[0] > -3.5 && pose.position[0] < 3.5);
@@ -95,5 +93,18 @@ test('mobile 390x844 workstation focus frames all three monitors horizontally', 
       projected.y >= 120 && projected.y <= height - 160,
       `monitor corner ${corner.join(',')} projected y=${projected.y} should stay clear of top/bottom toolbars`,
     );
+  }
+});
+
+test('exterior overview fits the floor and both cutaway walls without covering the title or mobile dock', () => {
+  for (const [w,h] of [[390,844],[375,667],[768,1024],[1440,900],[1680,759]]) {
+    const pose = resolveResponsiveCameraPose(DEFAULT_FOCUS,w,h);
+    for (const x of [-3.7,3.7]) for (const z of [-3.7,3.7]) for (const y of [-.19,4.85]) {
+      if (x < 0 && z > 0 && y > 0) continue;
+      const {ndcX,ndcY,depth} = projectWorldToViewport([x,y,z],pose,w,h);
+      assert.ok(depth > 0 && Math.abs(ndcX) <= .941 && Math.abs(ndcY) < .80);
+      if (w/h >= 1.44) assert.ok(ndcX >= -.241);
+      if (w/h < .72) assert.ok(ndcY >= -.621 && ndcY <= .181);
+    }
   }
 });

@@ -153,11 +153,40 @@ export function shouldUseCompactHotspotDock(width: number, height: number): bool
   return width < 768 || width / height < 1;
 }
 
+// Fit the actual cutaway, not just its centre. Keep separate screen space for the
+// hero copy on wide screens and for the title / hotspot dock in portrait.
+function exteriorOverview(width: number, height: number): CameraPose {
+  const aspect = width > 0 && height > 0 ? width / height : 16 / 9;
+  const wide = clamp01((aspect - .72) / .72);
+  const left = lerp(-.94, -.24, wide), right = .94;
+  const bottom = lerp(-.62, -.78, wide), top = lerp(.18, .79, wide);
+  const midX = (left + right) / 2, midY = (bottom + top) / 2;
+  const fov = 38;
+  const ky = Math.tan(fov * Math.PI / 360), kx = ky * aspect;
+  const az = -.57, elevation = .32;
+  const outward: Vec3Tuple = [Math.sin(az) * Math.cos(elevation), Math.sin(elevation), Math.cos(az) * Math.cos(elevation)];
+  const across: Vec3Tuple = [Math.cos(az), 0, -Math.sin(az)];
+  const up: Vec3Tuple = [-Math.sin(az) * Math.sin(elevation), Math.cos(elevation), -Math.cos(az) * Math.sin(elevation)];
+  const dot = (a: Vec3Tuple, b: Vec3Tuple) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const center: Vec3Tuple = [0, 1.9, 0];
+  let distance = 1;
+  for (const x of [-3.7, 3.7]) for (const z of [-3.7, 3.7]) for (const y of [-.19, 4.85]) {
+    if (y > 0 && x < 0 && z > 0) continue;
+    const p: Vec3Tuple = [x, y-center[1], z];
+    const h = dot(p, across) / kx, v = dot(p, up) / ky, depth = dot(p, outward);
+    distance = Math.max(distance, (h + right*depth)/(right-midX), (-h-left*depth)/(midX-left),
+      (v+top*depth)/(top-midY), (-v-bottom*depth)/(midY-bottom));
+  }
+  const target = center.map((v,i) => v-distance*(midX*kx*across[i]+midY*ky*up[i])) as Vec3Tuple;
+  return { target, position: target.map((v,i) => v+distance*outward[i]) as Vec3Tuple, fov };
+}
+
 export function resolveResponsiveCameraPose(
   preset: Pick<FocusPreset, 'key' | 'position' | 'target' | 'fov'>,
   width: number,
   height: number,
 ): CameraPose {
+  if (preset.key === 'default') return exteriorOverview(width, height);
   const blend = getPortraitBlendFactor(width, height);
   if (blend <= 0) {
     return {

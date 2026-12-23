@@ -20,7 +20,7 @@ import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
 import RoomTransferPortal from './RoomTransferPortal';
 import RainEffect from './RainEffect';
 import SceneLights from './SceneLights';
-import WindowScene from './room/WindowScene';
+import ExteriorEnvironment from './ExteriorEnvironment';
 import { applyPilotLighting, useRoomPilot } from './roomPilot';
 import type { PilotLightingOverrides, RoomPilot } from './roomPilot';
 import { computeSolarState, createRealtimeSunConfig, shouldUseRealtimeSun } from './sunLab';
@@ -891,6 +891,8 @@ function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
   const pointer = useRef(new THREE.Vector2());
   const size = useThree((state) => state.size);
 
+  const pose = useMemo(() => resolveResponsiveCameraPose(DEFAULT_FOCUS, size.width, size.height), [size.width, size.height]);
+
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
       pointer.current.set(
@@ -903,7 +905,6 @@ function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
   }, []);
 
   useFrame(({ camera }) => {
-    const pose = resolveResponsiveCameraPose(DEFAULT_FOCUS, size.width, size.height);
     const parallax = !reducedMotion && size.width >= 768;
     const targetX = pose.position[0] + (parallax ? pointer.current.x * 0.2 : 0);
     const targetY = pose.position[1] + (parallax ? pointer.current.y * 0.1 : 0);
@@ -1388,7 +1389,10 @@ function Scene({
   return (
     <>
       <color attach="background" args={[preset.background]} />
-      <fog attach="fog" args={[preset.scene.fogColor, preset.scene.fogNear, preset.scene.fogFar]} />
+      <ExteriorEnvironment variant={variant} />
+      <fog attach="fog" args={activeFocus === 'default' && !interactive
+        ? [preset.scene.fogColor, 48, 85]
+        : [preset.scene.fogColor, preset.scene.fogNear, preset.scene.fogFar]} />
       <RendererTuning variant={variant} />
       {realtimeSunActive && sunLab ? (
         <SunLabLights config={sunLab} />
@@ -1398,10 +1402,9 @@ function Scene({
           <LoadedSceneFillLights variant={variant} />
         </>
       )}
-      {pilot?.parts.some(p => p.id === 'walls') ? <>
+      {pilot?.parts.some(p => p.id === 'walls') ? (
         <RoomEnvelope variant={variant} sunLab={sunLab} realtimeSunActive={realtimeSunActive} />
-        <WindowScene variant={variant} modelFrame />
-      </> : null}
+      ) : null}
       <Suspense fallback={<LoadingModel variant={variant} />}>
         {pilot === undefined ? (
           <LoadingModel variant={variant} />
@@ -1469,15 +1472,15 @@ function HeroInterfaceOverlay({
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
       {!hideHeroText ? (
         <div className="absolute inset-0 transition-transform duration-700 ease-in-out" style={{ transform: isDefaultMode ? 'none' : 'translateX(-100%)' }}>
-          <div className="cyberpunk-hero-atmosphere" />
+          <div className="cyberpunk-hero-atmosphere room-exterior-atmosphere" />
           {!isDay ? <div className="cyberpunk-scanline" /> : null}
-          <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 translate-y-0 opacity-100`}>
+          <div className={`room-exterior-copy absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 translate-y-0 opacity-100`}>
             <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65 md:mb-4">
               <span className="cyberpunk-kicker">{isDay ? 'NEON NOMAD / DAYLIGHT NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
               <span className="h-px w-10 bg-sky-500/40 dark:bg-cyan-300/40" />
               <span>{isDay ? 'SUNLIT SESSION' : '2147 RAIN SESSION'}</span>
             </div>
-            <h1 className="cyberpunk-hero-title">
+            <h1 className="cyberpunk-hero-title room-exterior-title">
               <span className="block">{homepageSeoCopy.siteName}</span>
               <span className="mt-3 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:mt-4 md:text-xl">
                 {homepageSeoCopy.heading}
@@ -1949,6 +1952,7 @@ export default function LoadedSceneBanner({
 }: LoadedSceneBannerProps) {
   const { pilot, retry } = useRoomPilot(requested);
   const [canvasFailed, setCanvasFailed] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
   // 立即响应用户切换的昼夜主题（不再被尚未完成拉取的旧 pilot.variant 锁死）
   const variant = requested;
   const [realtimeSunEnabled, setRealtimeSunEnabled] = useState(true);
@@ -2153,9 +2157,9 @@ export default function LoadedSceneBanner({
     <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间"
       data-room-parts={pilot?.parts.map(p => p.id).join(',') ?? ''} data-room-lit={Boolean(pilot?.light)}>
       {(!sceneReady || canvasFailed) && <RoomAssemblyBlueprint />}
-      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-300" style={{ opacity: sceneReady && !canvasFailed ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
+      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-300" style={{ opacity: canvasReady && !canvasFailed ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary onFailure={() => setCanvasFailed(true)}>
-          <Canvas onCreated={({ gl }) => { gl.localClippingEnabled = true; }} shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
+          <Canvas onCreated={({ gl }) => { gl.localClippingEnabled = true; setCanvasReady(true); }} shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
             <Scene
               pilot={pilot}
               variant={variant}
