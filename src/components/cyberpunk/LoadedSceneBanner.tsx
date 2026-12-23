@@ -15,6 +15,7 @@ import type { Post } from '@/types';
 import type { BookshelfCollection, BookshelfCollectionArticle } from './furniture/types';
 import type { HomepageSceneVariant } from './theme';
 import { HOMEPAGE_THEME_PRESETS } from './theme';
+import { isStaticShelfBook, measureShelfPlanes, resolveEffectiveArticles, showMountedShelfBooks } from './bookshelfVisibility';
 import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
 import RoomTransferPortal from './RoomTransferPortal';
 import RainEffect from './RainEffect';
@@ -201,14 +202,6 @@ const SHELF_NORMAL_ORDER = [2, 3, 1, 4, 0] as const;
 const SHELF_TOP_DOWN_ORDER = [4, 3, 2, 1, 0] as const;
 const SHELF_LABELS = ['L1 底层', 'L2 下层', 'L3 中层', 'L4 上层', 'L5 顶层'] as const;
 
-interface ShelfPlaneMetric {
-  shelfIndex: number;
-  topY: number;
-  frontX: number;
-  minZ: number;
-  maxZ: number;
-}
-
 interface PlacedArticleBook {
   id: string;
   shelfIndex: number;
@@ -247,18 +240,6 @@ function parseDynamicBookId(nodeId: string | null): { shelfIndex: number; articl
   const match = /^dyn_book_(\d)_(\d+)$/.exec(nodeId);
   if (!match) return null;
   return { shelfIndex: Number(match[1]), articleIndex: Number(match[2]) };
-}
-
-function resolveEffectiveArticles(collection: BookshelfCollection): BookshelfCollectionArticle[] {
-  if (collection.articles && collection.articles.length > 0) {
-    return collection.articles;
-  }
-  const fallbackCount = Math.max(0, Math.min(32, collection.articleCount || 0));
-  return Array.from({ length: fallbackCount }, (_, idx) => ({
-    id: collection.id * 100 + idx + 1,
-    title: `${collection.title} · 第 ${idx + 1} 篇`,
-    path: `/collections/${collection.slug}`,
-  }));
 }
 
 function deriveBookCoverColor(accentHex: string, seed: number): string {
@@ -316,7 +297,7 @@ function DynamicArticleBookMesh({
   return (
     <>
       {/* 视觉网格禁用 raycast，交互完全交给下方静止碰撞热区，避免抽出位移引发二次 pointerout/over 抖动 */}
-      <group ref={groupRef} position={[cx, centerY, cz]}>
+      <group name={book.id} ref={groupRef} position={[cx, centerY, cz]}>
         {/* 圆润书脊 (-X 朝室内) */}
         <mesh raycast={NOOP_RAYCAST} position={[-depth * 0.5 + spineT * 0.5, 0, 0]} castShadow receiveShadow>
           <boxGeometry args={[spineT, height, thickness]} />
@@ -396,8 +377,10 @@ function SceneModel({
   const compactCards = shouldUseCompactHotspotDock(size.width, size.height);
   const deployRecords = useMemo(() => deployHistory ?? [], [deployHistory]);
   const sortedCollections = useMemo(() => sortCollectionsForShelf(collections), [collections]);
-  const useDynamicBooks = sortedCollections.length > 0;
-  const initialPositions = useRef(new Map<string, THREE.Vector3>());
+  const library = pilot.parts.find(part => part.id === 'library')?.scene;
+  const shelfMetrics = useMemo(() => measureShelfPlanes(library), [library]);
+  const renderedBooks = useRef<THREE.Group>(null);
+  const initialPositions = useRef(new Map<string, { position: THREE.Vector3; yaw: number }>());
   const serverHoverTimerRef = useRef<number | null>(null);
   const bookHoverTimerRef = useRef<number | null>(null);
   const textures = useMemo(
@@ -405,15 +388,11 @@ function SceneModel({
     [articleIndex, posts, screenData, variant],
   );
 
-  const { serverHitboxes, shelfMetrics } = useMemo<{
-    serverHitboxes: InteractiveHitbox[];
-    shelfMetrics: ShelfPlaneMetric[];
-  }>(() => {
+  const serverHitboxes = useMemo<InteractiveHitbox[]>(() => {
     // 根组引用不变，但每个完成的网络分片都会增加节点。
     void revision;
     scene.updateMatrixWorld(true);
     const servers: InteractiveHitbox[] = [];
-    const shelves: ShelfPlaneMetric[] = [];
     const box = new THREE.Box3();
     const boxCenter = new THREE.Vector3();
     const boxSize = new THREE.Vector3();
@@ -438,31 +417,15 @@ function SceneModel({
       }
     });
 
-    for (let s = 0; s < 5; s += 1) {
-      const shelfObj = scene.getObjectByName(`bookshelf_shelf_0${s + 1}`);
-      if (shelfObj) {
-        box.setFromObject(shelfObj);
-        if (!box.isEmpty()) {
-          shelves.push({
-            shelfIndex: s,
-            topY: box.max.y,
-            frontX: box.min.x + 0.036,
-            minZ: box.min.z + 0.08,
-            maxZ: box.max.z - 0.08,
-          });
-        }
-      }
-    }
-
     servers.sort((a, b) => a.name.localeCompare(b.name));
-    return { serverHitboxes: servers, shelfMetrics: shelves };
+    return servers;
   }, [scene, revision]);
 
   const { placedBooks, placedBookMap, shelfBookends } = useMemo(() => {
     const books: PlacedArticleBook[] = [];
     const map = new Map<string, PlacedArticleBook>();
     const bookends: ShelfBookend[] = [];
-    if (!useDynamicBooks || shelfMetrics.length === 0) {
+    if (!sortedCollections.length || !shelfMetrics.length) {
       return { placedBooks: books, placedBookMap: map, shelfBookends: bookends };
     }
 
@@ -520,7 +483,7 @@ function SceneModel({
     }
 
     return { placedBooks: books, placedBookMap: map, shelfBookends: bookends };
-  }, [shelfMetrics, sortedCollections, useDynamicBooks, variant]);
+  }, [shelfMetrics, sortedCollections, variant]);
 
   const scheduleServerHover = useCallback((name: string | null) => {
     if (serverHoverTimerRef.current !== null) {
@@ -575,12 +538,12 @@ function SceneModel({
 
   useEffect(() => {
     scene.traverse((object) => {
+      if ((isStaticShelfBook(object.name) || /^server_drawer_\d+$/.test(object.name)) && !initialPositions.current.has(object.name)) {
+        initialPositions.current.set(object.name, { position: object.position.clone(), yaw: object.rotation.y });
+      }
       if (!(object instanceof THREE.Mesh)) return;
       object.castShadow = false;
       object.receiveShadow = true;
-      if (/^(book_unit_|server_drawer_)/.test(object.name) && !initialPositions.current.has(object.name)) {
-        initialPositions.current.set(object.name, object.position.clone());
-      }
     });
 
     if (process.env.NODE_ENV === 'development' && revision === pilot.total) {
@@ -596,19 +559,8 @@ function SceneModel({
     onFocusReady(collectFocusPresets(scene));
   }, [onFocusReady, scene, revision, pilot.total]);
 
-  useEffect(() => {
-    if (!useDynamicBooks) return;
-    const hiddenStaticBooks: THREE.Object3D[] = [];
-    scene.traverse((object) => {
-      if (object.name.startsWith('book_unit_') && object.visible) {
-        hiddenStaticBooks.push(object);
-        object.visible = false;
-      }
-    });
-    return () => {
-      hiddenStaticBooks.forEach((object) => { object.visible = true; });
-    };
-  }, [scene, revision, useDynamicBooks]);
+  useLayoutEffect(() => showMountedShelfBooks(library, renderedBooks.current, shelfMetrics, placedBookMap),
+    [library, shelfMetrics, placedBookMap]);
 
   useEffect(() => {
     const hiddenArchitecture: THREE.Object3D[] = [];
@@ -685,10 +637,10 @@ function SceneModel({
         ? hoveredBookNode === name || selectedBookNode === name
         : hoveredServerNode === name || selectedServerNode === name;
       if (isBook) {
-        object.position.x = THREE.MathUtils.lerp(object.position.x, initial.x + (active ? -0.22 : 0), 0.12);
-        object.rotation.y = THREE.MathUtils.lerp(object.rotation.y, selectedBookNode === name ? -0.08 : 0, 0.1);
+        object.position.x = THREE.MathUtils.lerp(object.position.x, initial.position.x + (active ? -0.22 : 0), 0.12);
+        object.rotation.y = THREE.MathUtils.lerp(object.rotation.y, initial.yaw + (selectedBookNode === name ? -0.08 : 0), 0.1);
       } else {
-        object.position.z = THREE.MathUtils.lerp(object.position.z, initial.z + (active ? 0.2 : 0), 0.12);
+        object.position.z = THREE.MathUtils.lerp(object.position.z, initial.position.z + (active ? 0.2 : 0), 0.12);
       }
     });
 
@@ -712,13 +664,13 @@ function SceneModel({
     let current: THREE.Object3D | null = object;
     while (current) {
       if (current.name.startsWith('server_drawer_')) return current.name;
-      if (!useDynamicBooks && current.name.startsWith('book_unit_')) return current.name;
+      if (isStaticShelfBook(current.name) && current.visible) return current.name;
       const ledMatch = /^server_led_(\d{2})_\d{2}$/.exec(current.name);
       if (ledMatch) return `server_drawer_${ledMatch[1]}`;
       current = current.parent;
     }
     return null;
-  }, [useDynamicBooks]);
+  }, []);
 
   const handlePointerOver = useCallback((event: ThreeEvent<PointerEvent>) => {
     const name = findInteractiveNode(event.object);
@@ -793,20 +745,22 @@ function SceneModel({
   return (
     <>
       <primitive object={scene} onClick={handleClick} onPointerOver={handlePointerOver} onPointerOut={handlePointerOut} />
-      {placedBooks.map((book) => (
-        <DynamicArticleBookMesh
-          key={book.id}
-          book={book}
-          isActive={hoveredBookNode === book.id || selectedBookNode === book.id}
-          isSelected={selectedBookNode === book.id}
-          onEnter={(id) => scheduleBookHover(id)}
-          onLeave={(id) => scheduleBookHover(null, id)}
-          onSelect={(id) => {
-            onSelectServerNode(null);
-            onSelectBookNode(selectedBookNode === id ? null : id);
-          }}
-        />
-      ))}
+      <group ref={renderedBooks}>
+        {placedBooks.map((book) => (
+          <DynamicArticleBookMesh
+            key={book.id}
+            book={book}
+            isActive={hoveredBookNode === book.id || selectedBookNode === book.id}
+            isSelected={selectedBookNode === book.id}
+            onEnter={(id) => scheduleBookHover(id)}
+            onLeave={(id) => scheduleBookHover(null, id)}
+            onSelect={(id) => {
+              onSelectServerNode(null);
+              onSelectBookNode(selectedBookNode === id ? null : id);
+            }}
+          />
+        ))}
+      </group>
       {shelfBookends.map((be) => (
         <group key={`bookend-${be.shelfIndex}`} position={be.position}>
           <mesh position={[0, 0.085, 0.012]} castShadow receiveShadow>
