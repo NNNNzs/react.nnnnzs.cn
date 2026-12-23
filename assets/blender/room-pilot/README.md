@@ -132,3 +132,16 @@ python3 scripts/blender/room_pilot_manifest.py
 
 - 真实手机、生产构建和 CDN 下的加载与帧率。
 - 绘制调用、显存峰值及后续其余分区细化后的全屋性能预算。
+
+## 网站分片（渐进搭建）
+
+编辑和烘焙仍以既有 .blend 与 v1/room.glb 为源；不要在 Blender 主文件里为传输拆网格。重新导出 GLB 并更新原 manifest 后运行：
+
+```sh
+python3 scripts/blender/split_room_pilot.py
+node --test scripts/blender/room-assembly.test.cjs
+```
+
+提交生成的 `public/models/room-pilot/v1/assembly/`。初次访问只请求无外部贴图的 floor.glb；其余按墙体、起居、工作台、服务器、书架、睡眠区、细节加载，至多预取两个几何分片。共享图片按内容寻址并做完整性校验，日/夜烘焙光照稍后单独应用，不阻挡首个可见几何。首屏使用的不是旧 room.glb。若修改场景根层级，请同步调整脚本分组；切勿在导出时丢失 UV1 或重命名交互节点。
+
+本地按常规方式运行博客，在首页或 `/preview/room` 关闭浏览器缓存、限制网络速度。检查地板先出现、持续可读的标题、各区热点按分片开启；可单独阻断一个分片再重试，核对已加载的房间仍保留。减少动态效果偏好下不播放扫描显影。

@@ -15,6 +15,8 @@ import type { Post } from '@/types';
 import type { BookshelfCollection, BookshelfCollectionArticle } from './furniture/types';
 import type { HomepageSceneVariant } from './theme';
 import { HOMEPAGE_THEME_PRESETS } from './theme';
+import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
+import RoomTransferPortal from './RoomTransferPortal';
 import RainEffect from './RainEffect';
 import SceneLights from './SceneLights';
 import WindowScene from './room/WindowScene';
@@ -139,6 +141,7 @@ function applySceneVariantMaterials(
 
 class SceneErrorBoundary extends Component<{
   children: ReactNode;
+  onFailure: () => void;
 }, { failed: boolean }> {
   state = { failed: false };
 
@@ -147,6 +150,7 @@ class SceneErrorBoundary extends Component<{
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    this.props.onFailure();
     if (process.env.NODE_ENV === 'development') {
       console.error('[LoadedSceneBanner] scene render failed', error, info.componentStack);
     }
@@ -387,6 +391,7 @@ function SceneModel({
   hoveredBookNode, selectedBookNode, onHoverBookNode, onSelectBookNode,
   hoveredServerNode, selectedServerNode, onHoverServerNode, onSelectServerNode, onFocusReady,
 }: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot }) {
+  const revision = pilot.parts.length;
   const size = useThree((state) => state.size);
   const compactCards = shouldUseCompactHotspotDock(size.width, size.height);
   const deployRecords = useMemo(() => deployHistory ?? [], [deployHistory]);
@@ -404,6 +409,8 @@ function SceneModel({
     serverHitboxes: InteractiveHitbox[];
     shelfMetrics: ShelfPlaneMetric[];
   }>(() => {
+    // 根组引用不变，但每个完成的网络分片都会增加节点。
+    void revision;
     scene.updateMatrixWorld(true);
     const servers: InteractiveHitbox[] = [];
     const shelves: ShelfPlaneMetric[] = [];
@@ -449,7 +456,7 @@ function SceneModel({
 
     servers.sort((a, b) => a.name.localeCompare(b.name));
     return { serverHitboxes: servers, shelfMetrics: shelves };
-  }, [scene]);
+  }, [scene, revision]);
 
   const { placedBooks, placedBookMap, shelfBookends } = useMemo(() => {
     const books: PlacedArticleBook[] = [];
@@ -571,12 +578,12 @@ function SceneModel({
       if (!(object instanceof THREE.Mesh)) return;
       object.castShadow = false;
       object.receiveShadow = true;
-      if (/^(book_unit_|server_drawer_)/.test(object.name)) {
+      if (/^(book_unit_|server_drawer_)/.test(object.name) && !initialPositions.current.has(object.name)) {
         initialPositions.current.set(object.name, object.position.clone());
       }
     });
 
-    if (process.env.NODE_ENV === 'development') {
+    if (process.env.NODE_ENV === 'development' && revision === pilot.total) {
       const missingNodes = REQUIRED_CONTENT_NODES.filter((name) => !scene.getObjectByName(name));
       const missingRoots = Object.values(FOCUS_PRESETS).filter(({ rootName }) => !scene.getObjectByName(rootName));
       if (missingNodes.length > 0 || missingRoots.length > 0) {
@@ -587,7 +594,7 @@ function SceneModel({
       }
     }
     onFocusReady(collectFocusPresets(scene));
-  }, [onFocusReady, scene]);
+  }, [onFocusReady, scene, revision, pilot.total]);
 
   useEffect(() => {
     if (!useDynamicBooks) return;
@@ -601,7 +608,7 @@ function SceneModel({
     return () => {
       hiddenStaticBooks.forEach((object) => { object.visible = true; });
     };
-  }, [scene, useDynamicBooks]);
+  }, [scene, revision, useDynamicBooks]);
 
   useEffect(() => {
     const hiddenArchitecture: THREE.Object3D[] = [];
@@ -612,7 +619,7 @@ function SceneModel({
       }
     });
     return () => hiddenArchitecture.forEach((object) => { object.visible = true; });
-  }, [scene]);
+  }, [scene, revision]);
 
   const bakedAmbientScale = sunLab?.bakedAmbientScale ?? 1;
 
@@ -622,7 +629,7 @@ function SceneModel({
       object.castShadow = realtimeSunActive && !object.name.startsWith('article_terminal_ui_');
       object.receiveShadow = true;
     });
-  }, [scene, realtimeSunActive]);
+  }, [scene, revision, realtimeSunActive]);
 
   useLayoutEffect(() => {
     const lightmapMatched = pilot.variant === variant;
@@ -660,15 +667,14 @@ function SceneModel({
       }
     }
     return () => restorers.forEach((restore) => restore());
-  }, [deployRecords, scene, variant]);
+  }, [deployRecords, scene, revision, variant]);
 
   useLayoutEffect(() => {
-    const restore = bindTexturesToScene(scene, textures);
-    return () => {
-      restore();
-      Object.values(textures).forEach((texture) => texture.dispose());
-    };
-  }, [scene, textures]);
+    return bindTexturesToScene(scene, textures);
+  }, [scene, revision, textures]);
+  useEffect(() => () => {
+    Object.values(textures).forEach(texture => texture.dispose());
+  }, [textures]);
 
   useFrame(({ clock }) => {
     initialPositions.current.forEach((initial, name) => {
@@ -1438,22 +1444,25 @@ function Scene({
           <LoadedSceneFillLights variant={variant} />
         </>
       )}
-      <RoomEnvelope variant={variant} sunLab={sunLab} realtimeSunActive={realtimeSunActive} />
-      <WindowScene variant={variant} modelFrame />
+      {pilot?.parts.some(p => p.id === 'walls') ? <>
+        <RoomEnvelope variant={variant} sunLab={sunLab} realtimeSunActive={realtimeSunActive} />
+        <WindowScene variant={variant} modelFrame />
+      </> : null}
       <Suspense fallback={<LoadingModel variant={variant} />}>
         {pilot === undefined ? (
           <LoadingModel variant={variant} />
-        ) : pilot ? (
+        ) : pilot?.parts.length ? (
           <SceneModel {...modelProps} scene={pilot.scene} pilot={pilot} />
         ) : null}
       </Suspense>
+      {pilot?.parts.map(part => <RoomTransferPortal key={part.id} part={part} night={night} reduced={reducedMotion} />)}
       {activeFocus === 'default' && !interactive ? <CameraRig reducedMotion={reducedMotion} /> : null}
       {activeFocus !== 'default' && !interactive ? <CameraFlight focus={focusPresets[activeFocus]} /> : null}
       {activeFocus === 'default' && !interactive && !compactHotspots ? <SceneHotspots presets={focusPresets} onSelect={onFocusSelect} /> : null}
       <CursorSteeredCameraControls enabled={interactive} onActivate={onFreeExplore} onRightDragMark={onRightDragMark} />
       <CameraBounds enabled={interactive} />
       <RendererStatsLogger onFpsUpdate={onFpsUpdate} />
-      {night && !reducedMotion ? <RainEffect count={240} enabled={heroVisible} onGlass /> : null}
+      {pilot?.parts.some(p => p.id === 'walls') && night && !reducedMotion ? <RainEffect count={240} enabled={heroVisible} onGlass /> : null}
       <EffectComposer multisampling={8}>
         <Bloom intensity={preset.postProcessing.bloomIntensity} luminanceThreshold={preset.postProcessing.bloomThreshold} luminanceSmoothing={preset.postProcessing.bloomSmoothing} mipmapBlur />
         <Vignette darkness={preset.postProcessing.vignetteDarkness} offset={0.1} />
@@ -1508,7 +1517,7 @@ function HeroInterfaceOverlay({
         <div className="absolute inset-0 transition-transform duration-700 ease-in-out" style={{ transform: isDefaultMode ? 'none' : 'translateX(-100%)' }}>
           <div className="cyberpunk-hero-atmosphere" />
           {!isDay ? <div className="cyberpunk-scanline" /> : null}
-          <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 ${sceneReady ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'}`}>
+          <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 translate-y-0 opacity-100`}>
             <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65 md:mb-4">
               <span className="cyberpunk-kicker">{isDay ? 'NEON NOMAD / DAYLIGHT NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
               <span className="h-px w-10 bg-sky-500/40 dark:bg-cyan-300/40" />
@@ -1552,7 +1561,7 @@ function HeroInterfaceOverlay({
               </button>
             ) : null}
             {FOCUS_KEYS.map((key) => {
-              const preset = focusPresets[key] ?? FOCUS_PRESETS[key];
+              const preset = focusPresets[key];
               if (!preset) return null;
               const active = !isDefaultMode && activeFocusKey === key;
               return (
@@ -1582,6 +1591,7 @@ function HeroInterfaceOverlay({
           <div className="mb-2 border border-cyan-300/25 bg-white/42 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-sky-950/62 backdrop-blur dark:bg-[#050611]/72 dark:text-cyan-100/72">热点区</div>
           <div className="flex flex-col gap-2">
             {FOCUS_KEYS.map((key) => {
+              if (!focusPresets[key]) return null;
               const active = !interactiveMode && activeFocusKey === key;
               const tone = isDay
                 ? active
@@ -1983,7 +1993,8 @@ export default function LoadedSceneBanner({
   topToolbar,
   overlayPanel,
 }: LoadedSceneBannerProps) {
-  const pilot = useRoomPilot(requested);
+  const { pilot, retry } = useRoomPilot(requested);
+  const [canvasFailed, setCanvasFailed] = useState(false);
   // 立即响应用户切换的昼夜主题（不再被尚未完成拉取的旧 pilot.variant 锁死）
   const variant = requested;
   const [realtimeSunEnabled, setRealtimeSunEnabled] = useState(true);
@@ -2015,7 +2026,7 @@ export default function LoadedSceneBanner({
     [variant, effectiveSunLab],
   );
   const sunBelowHorizon = Boolean(effectiveSunLab?.enabled && variant === 'day' && !realtimeSunActive);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => (
     typeof window === 'undefined'
       ? { width: 1280, height: 800 }
@@ -2185,9 +2196,11 @@ export default function LoadedSceneBanner({
   const initialPose = resolveResponsiveCameraPose(DEFAULT_FOCUS, viewport.width, viewport.height);
 
   return (
-    <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间">
-      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-1000" style={{ opacity: sceneReady ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
-        <SceneErrorBoundary>
+    <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间"
+      data-room-parts={pilot?.parts.map(p => p.id).join(',') ?? ''} data-room-lit={Boolean(pilot?.light)}>
+      {(!sceneReady || canvasFailed) && <RoomAssemblyBlueprint />}
+      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-300" style={{ opacity: sceneReady && !canvasFailed ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
+        <SceneErrorBoundary onFailure={() => setCanvasFailed(true)}>
           <Canvas shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
             <Scene
               pilot={pilot}
@@ -2222,6 +2235,18 @@ export default function LoadedSceneBanner({
           </Canvas>
         </SceneErrorBoundary>
       </div>
+
+      {(!pilot || pilot.loading || pilot.failed.length > 0 || canvasFailed) && (
+        <div className="absolute bottom-[18%] left-4 z-20 max-w-[90vw] font-mono text-xs text-sky-950 dark:text-cyan-100 md:left-10 lg:left-16">
+          <span role="status" className="rounded bg-white/85 px-2 py-1 dark:bg-[#071424]/85">
+            {canvasFailed ? '当前设备无法显示 3D，可向下阅读文章' : pilot?.failed.length && !pilot.loading
+              ? `部分资源未就绪 · ${pilot.parts.length}/${pilot.total}`
+              : `${night ? '传送阵重构' : '书房搭建中'} · ${pilot?.parts.length ?? 0}/${pilot?.total ?? '…'}`}
+          </span>
+          {!canvasFailed && !!pilot?.failed.length && !pilot.loading &&
+            <button type="button" onClick={retry} className="ml-2 rounded border px-2 py-1">重试未完成部分</button>}
+        </div>
+      )}
 
       {topToolbar ? (
         <div className="pointer-events-auto absolute left-3 top-3 z-30 md:left-4 md:top-4">

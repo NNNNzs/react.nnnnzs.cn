@@ -1,21 +1,29 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { HomepageSceneVariant } from './theme';
-import type manifest from '../../../public/models/room-pilot/v1/manifest.json';
+import { assembleInOrder } from './roomAssemblyQueue';
+import assembly from '../../../public/models/room-pilot/v1/assembly/manifest.json';
+import manifest from '../../../public/models/room-pilot/v1/manifest.json';
 
 type Manifest = typeof manifest;
 type Asset = Manifest['model'];
 type Lighting = {
-  light: THREE.Texture;
-  environment: THREE.Texture;
+  light: THREE.Texture | null;
+  environment: THREE.Texture | null;
   intensity: number;
   environmentScale: number;
 };
-type Model = { scene: THREE.Group; receivers: THREE.MeshStandardMaterial[]; fixture: THREE.MeshStandardMaterial };
-export type RoomPilot = Model & Lighting & { variant: HomepageSceneVariant };
-
+export interface AssemblyPart {
+  id: string;
+  scene: THREE.Group;
+  bounds: { center: [number, number, number]; minY: number; radius: number; height: number };
+}
+type Model = { scene: THREE.Group; receivers: THREE.MeshStandardMaterial[]; fixture: THREE.MeshStandardMaterial | null };
+export type RoomPilot = Model & Lighting & {
+  variant: HomepageSceneVariant; parts: AssemblyPart[]; total: number; failed: string[]; loading: boolean;
+};
 export interface PilotLightingOverrides {
   directDiffuseMix?: number;
   bakedScale?: number;
@@ -43,33 +51,30 @@ function attachBakedDiffuseShader(material: THREE.MeshStandardMaterial) {
   material.customProgramCacheKey = () => 'room-pilot-diffuse-v2';
 }
 
-function prepareModel(scene: THREE.Group, config: Manifest): Model {
+function preparePart(scene: THREE.Group): Model {
   const materials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
-  const bindings = Object.entries(config.receivers).map(([name, material]) => {
-    const mesh = scene.getObjectByName(name);
+  const receivers: Record<string, string> = manifest.receivers;
+  scene.traverse(mesh => {
+    const expected = receivers[mesh.name];
+    if (!expected) return;
     if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardMaterial)
-        || mesh.material.name !== material || !mesh.geometry.getAttribute('uv1')) {
-      throw new Error(`样板光照绑定不匹配 ${name}`);
+        || mesh.material.name !== expected || !mesh.geometry.getAttribute('uv1')) {
+      throw new Error(`分片光照绑定不匹配 ${mesh.name}`);
     }
-    return mesh;
+    const source = mesh.material;
+    let copy = materials.get(source);
+    if (!copy) {
+      copy = source.clone();
+      attachBakedDiffuseShader(copy);
+      materials.set(source, copy);
+    }
+    mesh.material = copy;
   });
   const fixture = scene.getObjectByName('work_area_cyan_fixture');
-  if (!(fixture instanceof THREE.Mesh) || !(fixture.material instanceof THREE.MeshStandardMaterial)) {
-    throw new Error('缺少工作区灯槽');
+  if (fixture && (!(fixture instanceof THREE.Mesh) || !(fixture.material instanceof THREE.MeshStandardMaterial))) {
+    throw new Error('工作区灯槽材质异常');
   }
-
-  // 动态托盘与静态柜架共享原材质，只给静态节点使用带图集的副本。
-  for (const mesh of bindings) {
-    const source: THREE.MeshStandardMaterial = mesh.material;
-    let material = materials.get(source);
-    if (!material) {
-      material = source.clone();
-      attachBakedDiffuseShader(material);
-      materials.set(source, material);
-    }
-    mesh.material = material;
-  }
-  return { scene, receivers: [...materials.values()], fixture: fixture.material };
+  return { scene, receivers: [...materials.values()], fixture: fixture instanceof THREE.Mesh ? fixture.material : null };
 }
 
 export function applyPilotLighting(pilot: RoomPilot, overrides?: PilotLightingOverrides) {
@@ -86,28 +91,48 @@ export function applyPilotLighting(pilot: RoomPilot, overrides?: PilotLightingOv
     if (uniform) uniform.value = directDiffuseMix;
     material.needsUpdate = true;
   }
+  if (!fixture) return;
   fixture.emissive.set('#20dfff');
   fixture.emissiveIntensity = activeVariant === 'night' ? 2.4 : 0;
 }
 
-// 一个 Canvas 生命周期内最多缓存一份模型和两套光照，卸载时释放全部资源。
-function createPilotLoader() {
+type PartSpec = (typeof assembly.parts)[number];
+const sharedImages: Record<string, Asset> = assembly.images;
+
+function createPilotLoader(publish: (snapshot: RoomPilot) => void) {
   const abort = new AbortController();
   const { signal } = abort;
+  const scene = new THREE.Group();
+  const parts: AssemblyPart[] = [];
   const resources = new Set<THREE.Material | THREE.Texture | THREE.BufferGeometry>();
+  const bitmaps = new Set<ImageBitmap>();
+  const urls = new Set<string>();
+  const images = new Map<string, Promise<string>>();
   const textures = new Map<string, Promise<THREE.Texture>>();
-  const config = import('../../../public/models/room-pilot/v1/manifest.json').then(module => module.default);
-
+  const failed = new Set<string>();
+  const receivers: THREE.MeshStandardMaterial[] = [];
+  let fixture: THREE.MeshStandardMaterial | null = null;
+  let requested: HomepageSceneVariant = 'night';
+  let applied: HomepageSceneVariant | undefined;
+  let lighting: Lighting = { light: null, environment: null, intensity: 0, environmentScale: 0 };
+  let loading = false;
+  let geometryFinished = false;
+  let generation = 0;
+  let lightingBusy = false;
+  function emit() {
+    if (!signal.aborted) publish({ scene, receivers, fixture, ...lighting, variant: applied ?? requested,
+      parts: [...parts], total: assembly.parts.length, failed: [...failed], loading: loading || lightingBusy });
+  }
   function own<T extends THREE.Material | THREE.Texture | THREE.BufferGeometry>(resource: T): T {
     if (signal.aborted) resource.dispose();
     else resources.add(resource);
     return resource;
   }
 
-  async function fetchAsset(asset: Asset) {
+  async function fetchAsset(asset: Asset, subdir = '') {
     // 拼接内容哈希作为版本查询参数，避免 CDN / 浏览器旧缓存与新 manifest 的 SRI 校验冲突。
     const version = encodeURIComponent(asset.integrity.replace(/^sha256-/, '').slice(0, 12));
-    const url = `/models/room-pilot/v1/${asset.file}?v=${version}`;
+    const url = `/models/room-pilot/v1/${subdir}${asset.file}?v=${version}`;
     const retryDelays = [400, 1000, 2000];
     let lastError: unknown;
 
@@ -126,11 +151,9 @@ function createPilotLoader() {
         const delay = retryDelays[attempt];
         if (delay === undefined) break;
         await new Promise<void>((resolve, reject) => {
-          const timer = window.setTimeout(resolve, delay);
-          signal.addEventListener('abort', () => {
-            window.clearTimeout(timer);
-            reject(signal.reason);
-          }, { once: true });
+          const stop = () => { window.clearTimeout(timer); reject(signal.reason); };
+          const timer = window.setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, delay);
+          signal.addEventListener('abort', stop, { once: true });
         });
       }
     }
@@ -165,86 +188,133 @@ function createPilotLoader() {
     return pending;
   }
 
-  const model = config.then(async (data) => {
-    const [{ GLTFLoader }, buffer] = await Promise.all([
+  function sharedImage(name: string) {
+    let pending = images.get(name);
+    if (!pending) {
+      const asset = sharedImages[name];
+      if (!asset) throw new Error(`未知分片贴图 ${name}`);
+      pending = fetchAsset(asset, 'assembly/').then(r => r.blob()).then(blob => {
+        signal.throwIfAborted();
+        const url = URL.createObjectURL(blob);
+        urls.add(url);
+        return url;
+      }).catch((error: unknown) => { images.delete(name); throw error; });
+      images.set(name, pending);
+    }
+    return pending;
+  }
+
+  async function loadPart(spec: PartSpec) {
+    const [{ GLTFLoader }, buffer, mappings] = await Promise.all([
       import('three/examples/jsm/loaders/GLTFLoader.js'),
-      fetchAsset(data.model).then(response => response.arrayBuffer()),
+      fetchAsset(spec, 'assembly/').then(r => r.arrayBuffer()),
+      Promise.all(spec.images.map(async name => [name, await sharedImage(name)] as const)),
     ]);
     signal.throwIfAborted();
-    const { scene } = await new GLTFLoader().parseAsync(buffer, '');
-    scene.traverse((mesh) => {
+    const lookup = new Map(mappings);
+    const manager = new THREE.LoadingManager().setURLModifier(url => {
+      const local = lookup.get(url);
+      if (!local) throw new Error(`分片引用未声明的资源 ${url}`);
+      return local;
+    });
+    const { scene: part } = await new GLTFLoader(manager).parseAsync(buffer, '');
+    part.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh)) return;
       own(mesh.geometry);
-      const materials: THREE.Material[] = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const material of materials) {
+      for (const material of (Array.isArray(mesh.material) ? mesh.material : [mesh.material])) {
+        for (const value of Object.values(material)) {
+          if (value instanceof THREE.Texture) {
+            own(value);
+            if (typeof ImageBitmap !== 'undefined' && value.image instanceof ImageBitmap) {
+              if (signal.aborted) value.image.close(); else bitmaps.add(value.image);
+            }
+          }
+        }
         own(material);
-        if (material instanceof THREE.MeshStandardMaterial && material.map) own(material.map);
       }
     });
     signal.throwIfAborted();
-    const prepared = prepareModel(scene, data);
+    const prepared = preparePart(part);
     prepared.receivers.forEach(own);
     return prepared;
-  });
-
-  async function loadLighting(variant: HomepageSceneVariant) {
-    const data = await config;
-    const files = data[variant];
-    const [light, environment] = await Promise.all([cachedTexture(files.light), cachedTexture(files.environment)]);
-    signal.throwIfAborted();
-    light.channel = data.uvChannel;
-    light.flipY = data.flipY;
-    light.generateMipmaps = false;
-    light.minFilter = THREE.LinearFilter;
-    environment.mapping = THREE.EquirectangularReflectionMapping;
-    return { light, environment, intensity: Math.PI * files.lightScale, environmentScale: data.environmentScale };
   }
 
+  async function updateLighting() {
+    const gen = ++generation;
+    const variant = requested;
+    const files = manifest[variant];
+    if (!geometryFinished || signal.aborted) return;
+    if (applied === variant) { lightingBusy = false; failed.delete('lighting'); emit(); return; }
+    lightingBusy = true;
+    emit();
+    try {
+      const [light, environment] = await Promise.all([cachedTexture(files.light), cachedTexture(files.environment)]);
+      if (signal.aborted || gen !== generation) return;
+      light.channel = manifest.uvChannel;
+      light.flipY = manifest.flipY;
+      light.generateMipmaps = false;
+      light.minFilter = THREE.LinearFilter;
+      environment.mapping = THREE.EquirectangularReflectionMapping;
+      applied = variant;
+      lighting = { light, environment, intensity: Math.PI * files.lightScale, environmentScale: manifest.environmentScale };
+      failed.delete('lighting');
+    } catch {
+      if (gen === generation && !signal.aborted) failed.add('lighting');
+    } finally {
+      if (gen === generation) { lightingBusy = false; emit(); }
+    }
+  }
+
+  async function run() {
+    if (loading || signal.aborted) return;
+    loading = true;
+    emit();
+    const pending = assembly.parts.filter(spec => !parts.some(p => p.id === spec.id));
+    await assembleInOrder(pending, loadPart, (spec, part) => {
+      part.scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(part.scene);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const bounds = { center: center.toArray() as [number, number, number], minY: box.min.y,
+        radius: Math.max(.15, Math.hypot(size.x, size.z) / 2), height: Math.max(.03, size.y) };
+      scene.add(part.scene);
+      receivers.push(...part.receivers);
+      fixture = part.fixture ?? fixture;
+      parts.push({ id: spec.id, scene: part.scene, bounds });
+      failed.delete(spec.id);
+      emit();
+    }, (spec, reason) => {
+      console.error('[room-assembly]', spec.id, reason);
+      failed.add(spec.id); emit();
+    }, signal);
+    if (signal.aborted) return;
+    loading = false;
+    geometryFinished = true;
+    await updateLighting();
+  }
   return {
-    async load(variant: HomepageSceneVariant): Promise<RoomPilot> {
-      const [room, theme] = await Promise.all([model, loadLighting(variant)]);
-      return { ...room, ...theme, variant };
-    },
+    run,
+    theme(variant: HomepageSceneVariant) { requested = variant; void updateLighting(); },
     dispose() {
       abort.abort();
-      textures.clear();
       resources.forEach(resource => resource.dispose());
-      resources.clear();
+      bitmaps.forEach(bitmap => bitmap.close());
+      urls.forEach(url => URL.revokeObjectURL(url));
+      scene.clear();
     },
   };
 }
 
 export function useRoomPilot(requested: HomepageSceneVariant) {
   const loader = useRef<ReturnType<typeof createPilotLoader> | null>(null);
-  const loaded = useRef(false);
-  const failedInitial = useRef(false);
-  // undefined 等待首次载入，null 表示首次载入失败。切换主题失败时保留上次成功的完整主题。
-  const [pilot, setPilot] = useState<RoomPilot | null | undefined>(undefined);
+  const [pilot, setPilot] = useState<RoomPilot>();
   useEffect(() => {
-    const current = createPilotLoader();
+    const current = createPilotLoader(setPilot);
     loader.current = current;
-    return () => {
-      loader.current = null;
-      current.dispose();
-    };
+    void current.run();
+    return () => { loader.current = null; current.dispose(); };
   }, []);
-
-  useEffect(() => {
-    const current = loader.current;
-    if (!current || failedInitial.current) return;
-    let cancelled = false;
-    current.load(requested).then((room) => {
-      if (cancelled) return;
-      loaded.current = true;
-      setPilot(room);
-    }).catch((error: unknown) => {
-      if (cancelled) return;
-      console.error('[room-pilot] 场景资源加载失败', error);
-      if (loaded.current) return;
-      failedInitial.current = true;
-      setPilot(null);
-    });
-    return () => { cancelled = true; };
-  }, [requested]);
-  return pilot;
+  useEffect(() => { loader.current?.theme(requested); }, [requested]);
+  const retry = useCallback(() => { void loader.current?.run(); }, []);
+  return { pilot, retry };
 }

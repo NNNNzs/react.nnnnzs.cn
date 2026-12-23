@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import { RoomAssemblyBlueprint } from './cyberpunk/RoomAssemblyBlueprint';
 import HomeLoadMoreButton from '@/components/HomeLoadMoreButton';
 import PostListItem from '@/components/PostListItem';
 import type { Post } from '@/types';
@@ -27,6 +28,7 @@ function Homepage3DBannerFallback() {
       className="relative h-screen overflow-hidden bg-[#f8fafc] dark:bg-[#050611]"
       aria-label="首页技术博客介绍"
     >
+      <RoomAssemblyBlueprint />
       <div className="cyberpunk-hero-atmosphere" />
       <div className="cyberpunk-scanline hidden dark:block" />
       <div className="absolute left-4 right-4 top-[14vh] max-w-5xl md:left-10 lg:left-16">
