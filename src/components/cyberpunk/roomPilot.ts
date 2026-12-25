@@ -18,7 +18,7 @@ type Lighting = {
 export interface AssemblyPart {
   id: string;
   scene: THREE.Group;
-  bounds: { center: [number, number, number]; minY: number; radius: number; height: number };
+  bounds: { center: [number, number, number]; minY: number; width: number; depth: number; height: number };
 }
 type Model = { scene: THREE.Group; receivers: THREE.MeshStandardMaterial[]; fixture: THREE.MeshStandardMaterial | null };
 export type RoomPilot = Model & Lighting & {
@@ -276,7 +276,7 @@ function createPilotLoader(publish: (snapshot: RoomPilot) => void) {
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
       const bounds = { center: center.toArray() as [number, number, number], minY: box.min.y,
-        radius: Math.max(.15, Math.hypot(size.x, size.z) / 2), height: Math.max(.03, size.y) };
+        width: Math.max(.15, size.x), depth: Math.max(.15, size.z), height: Math.max(.03, size.y) };
       scene.add(part.scene);
       receivers.push(...part.receivers);
       fixture = part.fixture ?? fixture;

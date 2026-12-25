@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { HomepageSceneVariant } from './theme';
+import { MOSS_LATCH_TRAVEL, sampleMossHoist } from './roomEntranceMotion';
 import {
   MOSS_MOUNT_CONFIG,
   computeMossRedEyePulse,
@@ -20,6 +21,8 @@ const FEED_ACTIVE_INTERVAL_SEC = 1 / 15;
 const FEED_OVERVIEW_INTERVAL_SEC = 1 / 6;
 const FEED_WIDTH = 384;
 const FEED_HEIGHT = 240;
+const LATCH_X = 0.249;
+const HOIST_START = sampleMossHoist(0);
 
 interface RedEyeOverlay {
   group: THREE.Group;
@@ -63,13 +66,13 @@ function createRedEyeOverlay(): RedEyeOverlay {
     color: new THREE.Color(4.2, 0.03, 0.06),
     toneMapped: false,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0,
   });
   const coreMesh = new THREE.Mesh(coreGeo, coreMat);
   group.add(coreMesh);
 
   // 极短距高衰减猩红微光：仅勾勒镜头玻璃与眼眶金属边缘，不染红周围墙体和天花板
-  const pointLight = new THREE.PointLight('#ff0f22', 0.5, 0.68, 2.6);
+  const pointLight = new THREE.PointLight('#ff0f22', 0, 0.68, 2.6);
   pointLight.position.set(0, 0, 0.045);
   group.add(pointLight);
 
@@ -279,17 +282,24 @@ export default function MossCameraRig({
   reducedMotion,
   enabled = true,
   readyToLoad = true,
+  readyToInstall = true,
   highDetail = false,
 }: {
   variant: HomepageSceneVariant;
   reducedMotion: boolean;
   enabled?: boolean;
   readyToLoad?: boolean;
+  readyToInstall?: boolean;
   highDetail?: boolean;
 }) {
   const { scene: rootScene } = useThree();
   const [handles, setHandles] = useState<MossJointHandles | null>(null);
+  const [installed, setInstalled] = useState(false);
+  const latched = useRef(false);
+  const hoistElapsed = useRef(0);
   const groupRef = useRef<THREE.Group>(null);
+  const latches = useRef<(THREE.Mesh | null)[]>([]);
+  const guides = useRef<(THREE.Mesh | null)[]>([]);
   const loadStartedRef = useRef(false);
   const loadedRootRef = useRef<THREE.Object3D | null>(null);
   const unmountedRef = useRef(false);
@@ -352,9 +362,9 @@ export default function MossCameraRig({
     };
   }, [renderTarget]);
 
-  // MOSS 就绪后，把实时监控画面绑定到工作区右边显示器（monitor_right_screen）
+  // 锁定并通电后，才接管工作区右屏。
   useEffect(() => {
-    if (!handles) return;
+    if (!installed || !handles) return;
     if (feedOverlayRef.current) return;
     const overlay = attachFeedToRightMonitor(rootScene, renderTarget);
     if (overlay) {
@@ -368,7 +378,7 @@ export default function MossCameraRig({
         feedOverlayRef.current = null;
       }
     };
-  }, [handles, mossCamera, renderTarget, rootScene]);
+  }, [handles, installed, mossCamera, renderTarget, rootScene]);
 
   // 延迟到全部房间分片和烘焙光照就绪后再加载 MOSS GLB，失败时静默降级不阻塞首页场景
   useEffect(() => {
@@ -396,6 +406,7 @@ export default function MossCameraRig({
           for (const mat of mats) {
             if (mat instanceof THREE.MeshStandardMaterial && mat.emissiveMap) {
               mat.emissive.set('#ff1c28');
+              mat.emissiveIntensity = 0;
               emissiveMaterials.push(mat);
             }
           }
@@ -437,6 +448,41 @@ export default function MossCameraRig({
     if (!enabled || !handles || !groupRef.current) return;
 
     const elapsed = state.clock.elapsedTime;
+    let power = 1;
+    if (!latched.current) {
+      hoistElapsed.current += Math.min(delta, 0.065);
+      const pose = sampleMossHoist(reducedMotion ? Infinity : hoistElapsed.current);
+      groupRef.current.position.y = pose.offset;
+      const extension = Math.max(0, -pose.offset);
+      for (const [index, side] of [-1, 1].entries()) {
+        const latch = latches.current[index];
+        if (latch) latch.position.x = side * (LATCH_X + pose.latchGap);
+        const guide = guides.current[index];
+        if (guide) {
+          guide.visible = extension > 0.004;
+          guide.position.y = -extension / 2;
+          guide.scale.y = extension;
+        }
+      }
+      power = pose.power;
+      if (pose.complete) {
+        latched.current = true;
+        setInstalled(true);
+      }
+    }
+
+    const pulse = computeMossRedEyePulse(elapsed, variant, reducedMotion);
+    for (const mat of handles.emissiveMaterials) {
+      mat.emissiveIntensity = pulse.emissiveIntensity * power;
+    }
+    if (handles.redEye) {
+      handles.redEye.pointLight.intensity = pulse.lightIntensity * power;
+      const intensityScale = 1.6 + pulse.coreBrightness * 3.4;
+      handles.redEye.coreMat.color.setRGB(intensityScale, 0.025 * intensityScale, 0.04 * intensityScale);
+      handles.redEye.coreMat.opacity = Math.min(1, 0.45 + pulse.coreBrightness * 0.55) * power;
+    }
+    if (!latched.current) return;
+
     localCamPos.copy(state.camera.position);
     groupRef.current.worldToLocal(localCamPos);
 
@@ -456,17 +502,6 @@ export default function MossCameraRig({
     }
     if (handles.headPitchJoint) {
       handles.headPitchJoint.rotation.x = next.headPitch;
-    }
-
-    const pulse = computeMossRedEyePulse(elapsed, variant, reducedMotion);
-    for (const mat of handles.emissiveMaterials) {
-      mat.emissiveIntensity = pulse.emissiveIntensity;
-    }
-    if (handles.redEye) {
-      handles.redEye.pointLight.intensity = pulse.lightIntensity;
-      const intensityScale = 1.6 + pulse.coreBrightness * 3.4;
-      handles.redEye.coreMat.color.setRGB(intensityScale, 0.025 * intensityScale, 0.04 * intensityScale);
-      handles.redEye.coreMat.opacity = Math.min(1, 0.45 + pulse.coreBrightness * 0.55);
     }
 
     // 按 ~18 FPS 节流渲染 MOSS 第一人称实时监控画面到工作区右屏
@@ -522,17 +557,39 @@ export default function MossCameraRig({
     }
   });
 
-  if (!handles) return null;
+  if (!handles || !readyToInstall) return null;
+  const animate = !reducedMotion && !installed;
 
   return (
     <group
-      ref={groupRef}
-      name="moss_550w_root"
+      name="moss_industrial_dock"
       position={[...MOSS_MOUNT_CONFIG.position]}
       rotation={[0, MOSS_MOUNT_CONFIG.rotationY, 0]}
-      scale={MOSS_MOUNT_CONFIG.scale}
     >
-      <primitive object={handles.root} />
+      {[-1, 1].map((side, index) => (
+        <group key={side}>
+          <mesh name={`moss_dock_rail_${index}`} position={[side * 0.277, -0.042, 0]} receiveShadow>
+            <boxGeometry args={[0.108, 0.084, 0.51]} />
+            <meshStandardMaterial color="#2d3640" metalness={0.74} roughness={0.4} />
+          </mesh>
+          <mesh ref={node => { latches.current[index] = node; }} name={`moss_dock_latch_${index}`}
+            position={[side * (LATCH_X + (animate ? MOSS_LATCH_TRAVEL : 0)), -0.098, 0.087]}>
+            <boxGeometry args={[0.13, 0.064, 0.22]} />
+            <meshStandardMaterial color="#c48224" metalness={0.42} roughness={0.43} />
+          </mesh>
+          {animate && (
+            <mesh ref={node => { guides.current[index] = node; }} name={`moss_dock_guide_${index}`}
+              position={[side * 0.23, 0, 0.13]} visible={false}>
+              <cylinderGeometry args={[0.015, 0.015, 1, 8]} />
+              <meshStandardMaterial color="#798897" metalness={0.83} roughness={0.31} />
+            </mesh>
+          )}
+        </group>
+      ))}
+      <group ref={groupRef} name="moss_550w_root" position-y={animate ? HOIST_START.offset : 0}
+        scale={MOSS_MOUNT_CONFIG.scale}>
+        <primitive object={handles.root} />
+      </group>
     </group>
   );
 }

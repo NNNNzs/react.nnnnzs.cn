@@ -7,6 +7,7 @@ import { useDarkMode } from '@/hooks/useDarkMode';
 import type { Post } from '@/types';
 import type { BookshelfCollection } from './furniture/types';
 import type { HomepageSceneVariant } from './theme';
+import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
 import {
   EQUINOX_DECLINATION,
   WINTER_SOLSTICE_DECLINATION,
@@ -21,10 +22,10 @@ const LoadedSceneBanner = dynamic(() => import('./LoadedSceneBanner'), {
   ssr: false,
   loading: () => (
     <section
-      className="relative flex h-screen items-center justify-center overflow-hidden bg-[#f8fafc] font-mono text-[11px] uppercase tracking-[0.32em] text-sky-900/60 dark:bg-[#050611] dark:text-cyan-100/60"
+      className="relative h-screen overflow-hidden bg-[#f8fafc] dark:bg-[#050611]"
       aria-label="三维房间预览加载中"
     >
-      Loading room preview / 载入预览场景
+      <RoomAssemblyBlueprint />
     </section>
   ),
 });

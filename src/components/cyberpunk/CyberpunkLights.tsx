@@ -173,8 +173,10 @@ SpotFixture.displayName = 'SpotFixture';
 
 export default function CyberpunkLights({
   variant = 'night',
+  ceilingFixturesReady = true,
 }: {
   variant?: HomepageSceneVariant;
+  ceilingFixturesReady?: boolean;
 }) {
   const windowLight = useRef<THREE.SpotLight>(null);
   const exteriorWindowLight = useRef<THREE.SpotLight>(null);
@@ -379,7 +381,7 @@ export default function CyberpunkLights({
         visibleFixture={false}
       />
 
-      {ROOM_OBJECTS.ceilingLightBars.map((bar) => (
+      {ceilingFixturesReady && ROOM_OBJECTS.ceilingLightBars.map((bar) => (
         <CeilingBarFixture
           key={`ceiling-light-${bar.style}-${bar.position.join('-')}`}
           position={[bar.position[0], ROOM_BOUNDS.ceiling - 0.03, bar.position[2]]}

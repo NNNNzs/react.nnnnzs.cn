@@ -15,6 +15,8 @@ export interface FocusPreset extends CameraPose {
   marker: Vec3Tuple;
 }
 
+export const ROOM_CAMERA_NEAR = 0.1;
+
 export const DEFAULT_FOCUS: FocusPreset = {
   key: 'default',
   label: '全景',

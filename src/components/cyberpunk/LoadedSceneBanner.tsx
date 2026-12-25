@@ -16,8 +16,11 @@ import type { BookshelfCollection, BookshelfCollectionArticle } from './furnitur
 import type { HomepageSceneVariant } from './theme';
 import { HOMEPAGE_THEME_PRESETS } from './theme';
 import { isStaticShelfBook, measureShelfPlanes, resolveEffectiveArticles, showMountedShelfBooks } from './bookshelfVisibility';
+import RoomLaserScan from './RoomLaserScan';
 import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
-import RoomTransferPortal from './RoomTransferPortal';
+import type { RoomAssemblyBlueprintHandle } from './RoomAssemblyBlueprint';
+import RoomStructureUnfold from './RoomStructureUnfold';
+import type { RoomStructure } from './roomEntranceMotion';
 import OutdoorRain from './OutdoorRain';
 import MossCameraRig from './MossCameraRig';
 import SceneLights from './SceneLights';
@@ -30,10 +33,11 @@ import {
   DEFAULT_FOCUS,
   FOCUS_KEYS,
   FOCUS_PRESETS,
+  ROOM_CAMERA_NEAR,
   resolveResponsiveCameraPose,
   shouldUseCompactHotspotDock,
 } from './roomCamera';
-import type { FocusKey, FocusPreset } from './roomCamera';
+import type { FocusKey, FocusPreset, ZoneFocusKey } from './roomCamera';
 import {
   bindTexturesToScene,
   createSceneContentTextures,
@@ -372,13 +376,15 @@ function SceneModel({
   scene, pilot, variant, sunLab, realtimeSunActive, posts, collections, deployHistory, screenData, articleIndex,
   hoveredBookNode, selectedBookNode, onHoverBookNode, onSelectBookNode,
   hoveredServerNode, selectedServerNode, onHoverServerNode, onSelectServerNode, onFocusReady,
-}: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot }) {
+  assembledPartIds,
+}: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot; assembledPartIds: ReadonlySet<string> }) {
   const revision = pilot.parts.length;
   const size = useThree((state) => state.size);
   const compactCards = shouldUseCompactHotspotDock(size.width, size.height);
   const deployRecords = useMemo(() => deployHistory ?? [], [deployHistory]);
   const sortedCollections = useMemo(() => sortCollectionsForShelf(collections), [collections]);
-  const library = pilot.parts.find(part => part.id === 'library')?.scene;
+  const library = assembledPartIds.has('library') ? pilot.parts.find(part => part.id === 'library')?.scene : undefined;
+  const serverRevealed = assembledPartIds.has('server');
   const shelfMetrics = useMemo(() => measureShelfPlanes(library), [library]);
   const renderedBooks = useRef<THREE.Group>(null);
   const initialPositions = useRef(new Map<string, { position: THREE.Vector3; yaw: number }>());
@@ -390,6 +396,7 @@ function SceneModel({
   );
 
   const serverHitboxes = useMemo<InteractiveHitbox[]>(() => {
+    if (!serverRevealed) return [];
     // 根组引用不变，但每个完成的网络分片都会增加节点。
     void revision;
     scene.updateMatrixWorld(true);
@@ -420,7 +427,7 @@ function SceneModel({
 
     servers.sort((a, b) => a.name.localeCompare(b.name));
     return servers;
-  }, [scene, revision]);
+  }, [scene, revision, serverRevealed]);
 
   const { placedBooks, placedBookMap, shelfBookends } = useMemo(() => {
     const books: PlacedArticleBook[] = [];
@@ -670,14 +677,14 @@ function SceneModel({
   const findInteractiveNode = useCallback((object: THREE.Object3D): string | null => {
     let current: THREE.Object3D | null = object;
     while (current) {
-      if (current.name.startsWith('server_drawer_')) return current.name;
-      if (isStaticShelfBook(current.name) && current.visible) return current.name;
+      if (current.name.startsWith('server_drawer_')) return serverRevealed ? current.name : null;
+      if (isStaticShelfBook(current.name) && current.visible) return library ? current.name : null;
       const ledMatch = /^server_led_(\d{2})_\d{2}$/.exec(current.name);
-      if (ledMatch) return `server_drawer_${ledMatch[1]}`;
+      if (ledMatch) return serverRevealed ? `server_drawer_${ledMatch[1]}` : null;
       current = current.parent;
     }
     return null;
-  }, []);
+  }, [library, serverRevealed]);
 
   const handlePointerOver = useCallback((event: ThreeEvent<PointerEvent>) => {
     const name = findInteractiveNode(event.object);
@@ -721,14 +728,14 @@ function SceneModel({
     const clickedScreenName = event.object.name.endsWith('_runtime_content')
       ? event.object.parent?.name
       : event.object.name;
-    if (clickedScreenName === 'article_terminal_screen' && activePostPath) {
+    if (clickedScreenName === 'article_terminal_screen' && activePostPath && assembledPartIds.has('living')) {
       event.stopPropagation();
       window.location.href = activePostPath;
       return;
     }
     onSelectBookNode(null);
     onSelectServerNode(null);
-  }, [activePostPath, findInteractiveNode, onSelectBookNode, onSelectServerNode, selectedBookNode, selectedServerNode]);
+  }, [activePostPath, findInteractiveNode, onSelectBookNode, onSelectServerNode, assembledPartIds, selectedBookNode, selectedServerNode]);
 
   const activeBookNode = hoveredBookNode ?? selectedBookNode;
   const activePlacedBook = activeBookNode ? placedBookMap.get(activeBookNode) : undefined;
@@ -925,7 +932,7 @@ function SceneModel({
   );
 }
 
-function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
+function CameraRig({ reducedMotion, holdPose }: { reducedMotion: boolean; holdPose: boolean }) {
   const pointer = useRef(new THREE.Vector2());
   const size = useThree((state) => state.size);
 
@@ -942,30 +949,21 @@ function CameraRig({ reducedMotion }: { reducedMotion: boolean }) {
 
   useFrame(({ camera }) => {
     const pose = resolveResponsiveCameraPose(DEFAULT_FOCUS, size.width, size.height);
-    const parallax = !reducedMotion && size.width >= 768;
+    const parallax = !holdPose && !reducedMotion && size.width >= 768;
+    const response = holdPose ? 1 : 0.06;
     const targetX = pose.position[0] + (parallax ? pointer.current.x * 0.2 : 0);
     const targetY = pose.position[1] + (parallax ? pointer.current.y * 0.1 : 0);
-    camera.position.x += (targetX - camera.position.x) * 0.06;
-    camera.position.y += (targetY - camera.position.y) * 0.06;
-    camera.position.z += (pose.position[2] - camera.position.z) * 0.08;
+    camera.position.x += (targetX - camera.position.x) * response;
+    camera.position.y += (targetY - camera.position.y) * response;
+    camera.position.z += (pose.position[2] - camera.position.z) * (holdPose ? 1 : 0.08);
     if (camera instanceof THREE.PerspectiveCamera) {
-      camera.fov += (pose.fov - camera.fov) * 0.06;
+      camera.fov += (pose.fov - camera.fov) * response;
       camera.updateProjectionMatrix();
     }
     camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
   });
 
   return null;
-}
-
-function LoadingModel({ variant }: { variant: HomepageSceneVariant }) {
-  return (
-    <Html center>
-      <div className={`whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.34em] ${variant === 'day' ? 'text-sky-900/55' : 'text-cyan-100/55'}`}>
-        Loading room / 载入场景
-      </div>
-    </Html>
-  );
 }
 
 function CameraFlight({ focus }: { focus: FocusPreset }) {
@@ -1214,10 +1212,12 @@ function CameraBounds({ enabled }: { enabled: boolean }) {
 function SceneHotspots({
   variant,
   presets,
+  readyFocusKeys,
   onSelect,
 }: {
   variant: HomepageSceneVariant;
   presets: Record<FocusKey, FocusPreset>;
+  readyFocusKeys: readonly ZoneFocusKey[];
   onSelect: (key: FocusKey) => void;
 }) {
   const isDay = variant === 'day';
@@ -1230,7 +1230,7 @@ function SceneHotspots({
 
   return (
     <>
-      {FOCUS_KEYS.map((key) => {
+      {readyFocusKeys.map((key) => {
         const preset = presets[key];
         if (!preset) return null;
         return (
@@ -1408,8 +1408,10 @@ function RoomContactShadows({
 
 function RoomEnvelope({
   variant,
+  shadowsReady,
 }: {
   variant: HomepageSceneVariant;
+  shadowsReady: boolean;
 }) {
   const wallColor = variant === 'day' ? '#e3e9f0' : '#232e42';
   const ceilingColor = variant === 'day' ? '#dae2ec' : '#161e2e';
@@ -1456,7 +1458,7 @@ function RoomEnvelope({
       </mesh>
 
       {/* 日间阴影启用时，使用完全隐形的厚实体遮光壳写入 Shadow Map（colorWrite=false 不参与画面绘制，无外伸穿帮与光栅叠加） */}
-      {castShadows ? (
+      {castShadows && shadowsReady ? (
         <>
           <mesh position={[-3.74, 2.425, 0]} castShadow>
             <boxGeometry args={[0.32, 5.4, 8.0]} />
@@ -1571,6 +1573,12 @@ function LoadedSceneFillLights({ variant }: { variant: HomepageSceneVariant }) {
 
 function Scene({
   pilot,
+  assembledPartIds,
+  readyFocusKeys,
+  settledParts,
+  onPartAssembled,
+  onStructureExtent,
+  holdGuideView,
   variant,
   sunLab,
   realtimeSunActive,
@@ -1600,6 +1608,12 @@ function Scene({
   heroVisible,
 }: {
   pilot: RoomPilot | null | undefined;
+  assembledPartIds: ReadonlySet<string>;
+  readyFocusKeys: readonly ZoneFocusKey[];
+  settledParts: ReadonlySet<THREE.Group>;
+  onPartAssembled: (scene: THREE.Group) => void;
+  onStructureExtent: (part: RoomStructure, extent: number) => void;
+  holdGuideView: boolean;
   variant: HomepageSceneVariant;
   sunLab?: SunLabConfig;
   realtimeSunActive: boolean;
@@ -1630,11 +1644,10 @@ function Scene({
 }) {
   const night = variant === 'night';
   const preset = HOMEPAGE_THEME_PRESETS[variant];
-  const loadedPartIds = useMemo(
-    () => new Set(pilot?.parts.map((part) => part.id) ?? []),
-    [pilot?.parts],
-  );
-  // MOSS 放到最后加载：等全部房间分片和烘焙光照都就绪后再触发请求
+  const envelope = useRef<THREE.Group>(null);
+  const floorSettled = assembledPartIds.has('floor') || pilot?.failed.includes('floor');
+  const wallsSettled = assembledPartIds.has('walls') || pilot?.failed.includes('walls');
+  // 光照就绪后下载 MOSS，下载可与最后几束激光并行。
   const roomFullyLoaded = Boolean(
     pilot && pilot.total > 0 && pilot.parts.length >= pilot.total && !pilot.loading,
   );
@@ -1668,34 +1681,41 @@ function Scene({
         <SunLabLights config={sunLab} />
       ) : (
         <>
-          <SceneLights variant={variant} />
+          <SceneLights variant={variant} ceilingFixturesReady={assembledPartIds.has('walls')} />
           <LoadedSceneFillLights variant={variant} />
         </>
       )}
-      {loadedPartIds.has('walls') ? (
-        <RoomEnvelope variant={variant} />
+      {pilot?.parts.some(part => part.id === 'walls') ? (
+        <group ref={envelope}><RoomEnvelope variant={variant} shadowsReady={assembledPartIds.has('walls')} /></group>
       ) : null}
-      {loadedPartIds.has('floor') ? (
-        <RoomContactShadows variant={variant} partIds={loadedPartIds} />
+      {assembledPartIds.has('floor') ? (
+        <RoomContactShadows variant={variant} partIds={assembledPartIds} />
       ) : null}
       <MossCameraRig
         variant={variant}
         reducedMotion={reducedMotion}
         enabled={heroVisible}
         readyToLoad={roomFullyLoaded}
+        readyToInstall={Boolean(pilot && assembledPartIds.size >= pilot.total)}
         highDetail={activeFocus === 'desk' || interactive}
       />
-      <Suspense fallback={<LoadingModel variant={variant} />}>
-        {pilot === undefined ? (
-          <LoadingModel variant={variant} />
-        ) : pilot?.parts.length ? (
-          <SceneModel {...modelProps} scene={pilot.scene} pilot={pilot} />
+      <Suspense fallback={null}>
+        {pilot?.parts.length ? (
+          <SceneModel {...modelProps} scene={pilot.scene} pilot={pilot} assembledPartIds={assembledPartIds} />
         ) : null}
       </Suspense>
-      {pilot?.parts.map(part => <RoomTransferPortal key={part.id} part={part} night={night} reduced={reducedMotion} />)}
-      {activeFocus === 'default' && !interactive ? <CameraRig reducedMotion={reducedMotion} /> : null}
+      {pilot?.parts.filter(part => !settledParts.has(part.scene)).map(part => {
+        if (part.id === 'floor' || part.id === 'walls') return (
+          <RoomStructureUnfold key={part.scene.uuid} kind={part.id} part={part.scene}
+            envelope={part.id === 'walls' ? envelope : undefined} canStart={part.id === 'floor' || Boolean(floorSettled)}
+            reduced={reducedMotion} onExtent={onStructureExtent} onSettled={onPartAssembled} />
+        );
+        return <RoomLaserScan key={part.scene.uuid} part={part} canStart={Boolean(floorSettled && wallsSettled)}
+          night={night} reduced={reducedMotion} onSettled={onPartAssembled} />;
+      })}
+      {activeFocus === 'default' && !interactive ? <CameraRig reducedMotion={reducedMotion} holdPose={holdGuideView} /> : null}
       {activeFocus !== 'default' && !interactive ? <CameraFlight focus={focusPresets[activeFocus]} /> : null}
-      {activeFocus === 'default' && !interactive && !compactHotspots ? <SceneHotspots variant={variant} presets={focusPresets} onSelect={onFocusSelect} /> : null}
+      {activeFocus === 'default' && !interactive && !compactHotspots ? <SceneHotspots variant={variant} presets={focusPresets} readyFocusKeys={readyFocusKeys} onSelect={onFocusSelect} /> : null}
       <CursorSteeredCameraControls enabled={interactive} onActivate={onFreeExplore} onRightDragMark={onRightDragMark} />
       <CameraBounds enabled={interactive} />
       {onFpsUpdate ? <RendererStatsLogger onFpsUpdate={onFpsUpdate} /> : null}
@@ -1713,6 +1733,7 @@ function HeroInterfaceOverlay({
   variant,
   hideHeroText,
   compactHotspots,
+  readyFocusKeys,
   showScrollCue,
   focusPresets,
   interactiveMode,
@@ -1727,6 +1748,7 @@ function HeroInterfaceOverlay({
   variant: HomepageSceneVariant;
   hideHeroText: boolean;
   compactHotspots: boolean;
+  readyFocusKeys: readonly ZoneFocusKey[];
   showScrollCue: boolean;
   focusPresets: Record<FocusKey, FocusPreset>;
   interactiveMode: boolean;
@@ -1778,7 +1800,7 @@ function HeroInterfaceOverlay({
         </div>
       ) : null}
 
-      {compactHotspots && sceneReady && !interactiveMode ? (
+      {compactHotspots && sceneReady && readyFocusKeys.length > 0 && !interactiveMode ? (
         <nav
           aria-label="房间分区导航"
           data-mobile-hotspot-dock
@@ -1799,7 +1821,7 @@ function HeroInterfaceOverlay({
                 <span>全景</span>
               </button>
             ) : null}
-            {FOCUS_KEYS.map((key) => {
+            {readyFocusKeys.map((key) => {
               const preset = focusPresets[key];
               if (!preset) return null;
               const active = !isDefaultMode && activeFocusKey === key;
@@ -1829,7 +1851,7 @@ function HeroInterfaceOverlay({
         <div className={`absolute bottom-24 right-4 z-20 w-40 transition-all duration-500 md:bottom-auto md:right-8 md:top-1/2 md:-translate-y-1/2 ${sceneReady ? 'translate-x-0 opacity-100' : 'translate-x-4 opacity-0'}`}>
           <div className="mb-2 border border-cyan-300/25 bg-white/42 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-sky-950/62 backdrop-blur dark:bg-[#050611]/72 dark:text-cyan-100/72">热点区</div>
           <div className="flex flex-col gap-2">
-            {FOCUS_KEYS.map((key) => {
+            {readyFocusKeys.map((key) => {
               if (!focusPresets[key]) return null;
               const active = !interactiveMode && activeFocusKey === key;
               const tone = isDay
@@ -2271,6 +2293,17 @@ export default function LoadedSceneBanner({
   );
   const sunBelowHorizon = Boolean(effectiveSunLab?.enabled && variant === 'day' && !realtimeSunActive);
   const [reducedMotion, setReducedMotion] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const blueprint = useRef<RoomAssemblyBlueprintHandle>(null);
+  const handleStructureExtent = useCallback((part: RoomStructure, extent: number) => {
+    blueprint.current?.setExtent(part, extent);
+  }, []);
+  const [settledParts, setSettledParts] = useState<ReadonlySet<THREE.Group>>(() => new Set());
+  const handlePartAssembled = useCallback((scene: THREE.Group) => {
+    setSettledParts(previous => previous.has(scene) ? previous : new Set([...previous, scene]));
+  }, []);
+  const assembledPartIds = useMemo(() => new Set(pilot?.parts
+    .filter(part => reducedMotion || settledParts.has(part.scene)).map(part => part.id)), [pilot?.parts, reducedMotion, settledParts]);
+  const readyFocusKeys = useMemo(() => FOCUS_KEYS.filter(key => assembledPartIds.has(key === 'bookshelf' ? 'library' : key)), [assembledPartIds]);
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => (
     typeof window === 'undefined'
       ? { width: 1280, height: 800 }
@@ -2347,10 +2380,9 @@ export default function LoadedSceneBanner({
     setFocusReady(true);
   }, []);
 
-  // 至少完成核心建筑围护与主体家具（floor + walls + living + desk）或加载队列结束后再揭幕场景，避免首屏露出空网格底盘
-  const sceneReady = Boolean(
-    focusReady && pilot && (pilot.parts.length >= 4 || (!pilot.loading && pilot.parts.length > 0)),
-  );
+  const canvasVisible = canvasReady && !canvasFailed;
+  const sceneReady = canvasVisible && focusReady && assembledPartIds.size > 0;
+  const showStartup = !canvasFailed && !sceneReady && (!pilot || pilot.loading || pilot.parts.length > 0);
 
   const handleFocusSelect = useCallback((key: FocusKey) => {
     setInteractive(false);
@@ -2402,6 +2434,7 @@ export default function LoadedSceneBanner({
   }, []);
 
   const enterFreeExplore = useCallback(() => {
+    if (!sceneReady) return;
     setInteractive(true);
     setHoveredServerNode(null);
     setSelectedServerNode(null);
@@ -2415,7 +2448,7 @@ export default function LoadedSceneBanner({
         // 键盘触发等非点击手势被浏览器拒绝时静默保持未锁定态
       }
     }
-  }, []);
+  }, [sceneReady]);
 
   const handleSceneDoubleClick = useCallback(() => {
     if (interactive) {
@@ -2427,6 +2460,9 @@ export default function LoadedSceneBanner({
   }, [compactHotspots, enterFreeExplore, interactive, returnToOverview]);
 
   const isDefaultMode = !interactive && activeFocus === 'default';
+  const showFloorGuide = !assembledPartIds.has('floor') && !pilot?.failed.includes('floor');
+  const showWallGuide = !assembledPartIds.has('walls') && !pilot?.failed.includes('walls');
+  const showBlueprint = showStartup || (!canvasFailed && !reducedMotion && isDefaultMode && (showFloorGuide || showWallGuide));
 
   useEffect(() => {
     const handleWindowDoubleClick = (event: MouseEvent) => {
@@ -2471,20 +2507,11 @@ export default function LoadedSceneBanner({
   const heroVisible = scrollProgress < 1.05;
   const initialPose = resolveResponsiveCameraPose(DEFAULT_FOCUS, viewport.width, viewport.height);
 
-  const canvasVisible = canvasReady && sceneReady && !canvasFailed;
-
   return (
     <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间"
-      data-room-parts={pilot?.parts.map(p => p.id).join(',') ?? ''} data-room-lit={Boolean(pilot?.light)}>
-      {(!canvasVisible || canvasFailed) && (
-        <RoomAssemblyBlueprint
-          variant={variant}
-          loaded={pilot?.parts.length ?? 0}
-          total={pilot?.total ?? 8}
-          failed={canvasFailed}
-        />
-      )}
-      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-700 ease-out" style={{ opacity: canvasVisible ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
+      data-room-parts={pilot?.parts.map(p => p.id).join(',') ?? ''} data-room-lit={Boolean(pilot?.light)}
+      data-room-assembled={[...assembledPartIds].join(',')}>
+      <div data-fps-canvas className="absolute inset-0 cursor-default" style={{ opacity: canvasVisible ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary onFailure={() => setCanvasFailed(true)}>
           <Canvas
             onCreated={({ gl }) => {
@@ -2494,12 +2521,18 @@ export default function LoadedSceneBanner({
             }}
             frameloop={heroVisible ? 'always' : 'never'}
             shadows={variant === 'day' ? 'percentage' : false}
-            camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }}
+            camera={{ position: initialPose.position, fov: initialPose.fov, near: ROOM_CAMERA_NEAR, far: 200 }}
             dpr={[1, 2]}
             gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}
           >
             <Scene
               pilot={pilot}
+              assembledPartIds={assembledPartIds}
+              readyFocusKeys={readyFocusKeys}
+              settledParts={settledParts}
+              onPartAssembled={handlePartAssembled}
+              onStructureExtent={handleStructureExtent}
+              holdGuideView={showBlueprint}
               variant={variant}
               sunLab={effectiveSunLab}
               realtimeSunActive={realtimeSunActive}
@@ -2532,12 +2565,15 @@ export default function LoadedSceneBanner({
         </SceneErrorBoundary>
       </div>
 
-      {(!pilot || pilot.loading || pilot.failed.length > 0 || canvasFailed) && (
+      {showBlueprint && <RoomAssemblyBlueprint ref={blueprint} loading={showStartup}
+        showFloor={showFloorGuide} showWalls={showWallGuide} />}
+
+      {!showStartup && (!pilot || pilot.loading || assembledPartIds.size < pilot.parts.length || pilot.failed.length > 0 || canvasFailed) && (
         <div className="absolute bottom-20 left-4 z-20 max-w-[90vw] font-mono text-xs text-slate-800 dark:text-cyan-100 md:bottom-10 md:left-10 lg:left-14">
           <span role="status" className="rounded border border-slate-900/10 bg-white/88 px-2.5 py-1 shadow-sm backdrop-blur dark:border-cyan-300/20 dark:bg-[#071424]/88">
             {canvasFailed ? '当前设备无法显示 3D，可向下阅读文章' : pilot?.failed.length && !pilot.loading
               ? `部分资源未就绪 · ${pilot.parts.length}/${pilot.total}`
-              : `${night ? '传送阵重构' : '书房搭建中'} · ${pilot?.parts.length ?? 0}/${pilot?.total ?? '…'}`}
+              : `${reducedMotion ? '书房搭建中' : showWallGuide ? '展开墙体' : '家具扫描'} · ${assembledPartIds.size}/${pilot?.total ?? '…'}`}
           </span>
           {!canvasFailed && !!pilot?.failed.length && !pilot.loading &&
             <button type="button" onClick={retry} className="ml-2 rounded border px-2 py-1">重试未完成部分</button>}
@@ -2600,6 +2636,7 @@ export default function LoadedSceneBanner({
         variant={variant}
         hideHeroText={hideHeroText}
         compactHotspots={compactHotspots}
+        readyFocusKeys={readyFocusKeys}
         showScrollCue={showScrollCue}
         focusPresets={focusPresets}
         interactiveMode={interactive}

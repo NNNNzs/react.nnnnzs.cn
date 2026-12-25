@@ -28,9 +28,9 @@ function Homepage3DBannerFallback() {
       className="relative h-screen overflow-hidden bg-[#f8fafc] dark:bg-[#050611]"
       aria-label="首页技术博客介绍"
     >
-      <RoomAssemblyBlueprint />
       <div className="cyberpunk-hero-atmosphere" />
       <div className="cyberpunk-scanline hidden dark:block" />
+      <RoomAssemblyBlueprint />
       <div className="absolute left-4 right-4 top-14 max-w-[27.5rem] sm:top-[8.5vh] md:left-10 md:max-w-[29rem] lg:left-14">
         <div className="mb-2.5 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.28em] text-slate-700/75 dark:text-cyan-100/70">
           <span className="cyberpunk-kicker">NEON NOMAD / TECH NOTES</span>
