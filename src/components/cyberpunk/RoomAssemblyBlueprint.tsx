@@ -34,7 +34,7 @@ export function RoomAssemblyBlueprint({ ref, loading = true, showFloor = true, s
         movingFloor.current?.setAttribute('opacity', String(fade * 0.8));
       } else {
         wallGuide.current?.setAttribute('opacity', String(fade * 0.43));
-        movingWalls.current?.setAttribute('d', `${active.frame} ${active.northwest}`);
+        movingWalls.current?.setAttribute('d', active.frame);
         movingWalls.current?.setAttribute('opacity', String(fade * 0.64));
       }
     },
@@ -68,7 +68,6 @@ export function RoomAssemblyBlueprint({ ref, loading = true, showFloor = true, s
         </>}
         {showWalls && <>
           <g ref={wallGuide} opacity=".42">
-            <path d={geometry.northwest} strokeWidth="1.15" strokeDasharray="5 6" />
             <path d={geometry.frame} strokeWidth="1.1" />
           </g>
           <path ref={movingWalls} data-blueprint-unfold="walls" strokeWidth="1.1" opacity="0" />

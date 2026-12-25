@@ -27,6 +27,7 @@ export type RoomPilot = Model & Lighting & {
 export interface PilotLightingOverrides {
   directDiffuseMix?: number;
   bakedScale?: number;
+  enableLightmap?: boolean;
   themeVariant?: HomepageSceneVariant;
 }
 
@@ -80,15 +81,16 @@ function preparePart(scene: THREE.Group): Model {
 export function applyPilotLighting(pilot: RoomPilot, overrides?: PilotLightingOverrides) {
   const { receivers, fixture, light, environment, intensity } = pilot;
   const activeVariant = overrides?.themeVariant ?? pilot.variant;
+  const enableLightmap = overrides?.enableLightmap ?? true;
   const directDiffuseMix = overrides?.directDiffuseMix ?? 0;
   const bakedScale = overrides?.bakedScale ?? 1;
   for (const material of receivers) {
-    material.lightMap = light;
-    material.lightMapIntensity = intensity * bakedScale;
+    material.lightMap = enableLightmap ? light : null;
+    material.lightMapIntensity = enableLightmap ? intensity * bakedScale : 0;
     material.envMap = environment;
     material.envMapIntensity = pilot.environmentScale;
     const uniform = material.userData.directDiffuseMix as { value: number } | undefined;
-    if (uniform) uniform.value = directDiffuseMix;
+    if (uniform) uniform.value = enableLightmap ? directDiffuseMix : 1;
     material.needsUpdate = true;
   }
   if (!fixture) return;

@@ -20,7 +20,7 @@ import RoomLaserScan from './RoomLaserScan';
 import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
 import type { RoomAssemblyBlueprintHandle } from './RoomAssemblyBlueprint';
 import RoomStructureUnfold from './RoomStructureUnfold';
-import type { RoomStructure } from './roomEntranceMotion';
+import { reserveLaserStartTime, type RoomStructure } from './roomEntranceMotion';
 import OutdoorRain from './OutdoorRain';
 import MossCameraRig from './MossCameraRig';
 import SceneLights from './SceneLights';
@@ -376,8 +376,8 @@ function SceneModel({
   scene, pilot, variant, sunLab, realtimeSunActive, posts, collections, deployHistory, screenData, articleIndex,
   hoveredBookNode, selectedBookNode, onHoverBookNode, onSelectBookNode,
   hoveredServerNode, selectedServerNode, onHoverServerNode, onSelectServerNode, onFocusReady,
-  assembledPartIds,
-}: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot; assembledPartIds: ReadonlySet<string> }) {
+  assembledPartIds, allAssembled,
+}: SceneModelProps & { scene: THREE.Group; pilot: RoomPilot; assembledPartIds: ReadonlySet<string>; allAssembled: boolean }) {
   const revision = pilot.parts.length;
   const size = useThree((state) => state.size);
   const compactCards = shouldUseCompactHotspotDock(size.width, size.height);
@@ -594,22 +594,32 @@ function SceneModel({
 
   useLayoutEffect(() => {
     const lightmapMatched = pilot.variant === variant;
-    const overrides = !lightmapMatched
+    // 家具尚未全部显影完成前暂不启用包含家具投影（如椅子滚轮）的烘焙光照贴图，避免空地板提前出现幽灵阴影。
+    const overrides = !allAssembled
       ? {
-          directDiffuseMix: 0.78,
-          bakedScale: variant === 'night' ? 0.12 : 0.45,
+          enableLightmap: false,
+          directDiffuseMix: 1,
+          bakedScale: 0,
           themeVariant: variant,
         }
-      : realtimeSunActive
-        ? { directDiffuseMix: 1, bakedScale: bakedAmbientScale, themeVariant: variant }
-        : {
-            // 夜间压低原 lightScale=20 造成的西北墙/地板发白感，拉平与东墙的明暗过渡；日间保留充足烘焙漫反射
-            directDiffuseMix: variant === 'night' ? 0.62 : 0.48,
-            bakedScale: variant === 'night' ? 0.46 : 0.82,
+      : !lightmapMatched
+        ? {
+            enableLightmap: true,
+            directDiffuseMix: 0.78,
+            bakedScale: variant === 'night' ? 0.12 : 0.45,
             themeVariant: variant,
-          };
+          }
+        : realtimeSunActive
+          ? { enableLightmap: true, directDiffuseMix: 1, bakedScale: bakedAmbientScale, themeVariant: variant }
+          : {
+              // 夜间压低原 lightScale=20 造成的西北墙/地板发白感，拉平与东墙的明暗过渡；日间保留充足烘焙漫反射
+              enableLightmap: true,
+              directDiffuseMix: variant === 'night' ? 0.62 : 0.48,
+              bakedScale: variant === 'night' ? 0.46 : 0.82,
+              themeVariant: variant,
+            };
     return applySceneVariantMaterials(scene, variant, pilot, overrides);
-  }, [scene, variant, pilot, realtimeSunActive, bakedAmbientScale]);
+  }, [scene, variant, pilot, realtimeSunActive, bakedAmbientScale, allAssembled]);
 
   useLayoutEffect(() => {
     const restorers: Array<() => void> = [];
@@ -1306,9 +1316,11 @@ function createEdgeAoTexture(): THREE.CanvasTexture {
 function RoomContactShadows({
   variant,
   partIds,
+  objectIds,
 }: {
   variant: HomepageSceneVariant;
   partIds: ReadonlySet<string>;
+  objectIds: ReadonlySet<string>;
 }) {
   const contactTex = useMemo(() => createSoftContactTexture(), []);
   const edgeTex = useMemo(() => createEdgeAoTexture(), []);
@@ -1324,40 +1336,58 @@ function RoomContactShadows({
   const edgeOpacity = isDay ? 0.24 : 0.44;
 
   const pads = useMemo(() => {
+    const hasObject = (partId: string, objectName: string) => partIds.has(partId) || objectIds.has(objectName);
     const list: Array<{ key: string; pos: [number, number, number]; size: [number, number]; opacity?: number }> = [];
-    if (partIds.has('desk')) {
+    if (hasObject('desk', 'desk_root')) {
       list.push(
         { key: 'desk-left', pos: [-3.22, 0.004, -2.1], size: [0.76, 0.96] },
         { key: 'desk-right', pos: [-1.1, 0.004, -2.1], size: [0.76, 0.96] },
         { key: 'desk-span', pos: [-2.16, 0.003, -2.08], size: [2.85, 1.05], opacity: padOpacity * 0.48 },
+      );
+    }
+    if (hasObject('details', 'chair_root')) {
+      list.push(
         { key: 'desk-chair', pos: [-2.16, 0.004, -1.32], size: [0.88, 0.88], opacity: padOpacity * 0.78 },
       );
     }
-    if (partIds.has('server')) {
+    if (hasObject('server', 'server_rack_root')) {
       list.push({ key: 'server-rack', pos: [-0.42, 0.004, -2.04], size: [0.86, 0.78] });
     }
-    if (partIds.has('library')) {
+    if (hasObject('library', 'bookshelf_root')) {
       list.push({ key: 'bookshelf', pos: [3.26, 0.004, -2.05], size: [0.72, 2.52] });
     }
-    if (partIds.has('living')) {
-      // 地毯顶面高度约 0.0475m：茶几与文章终端接触阴影贴合在地毯表面上方，地毯自身投影在地板面
+    if (hasObject('living', 'rug_root')) {
       list.push(
         { key: 'rug-edge', pos: [-0.25, 0.003, 1.05], size: [3.04, 2.22], opacity: padOpacity * 0.42 },
+      );
+    }
+    if (hasObject('living', 'article_terminal_root')) {
+      list.push(
         { key: 'terminal-base', pos: [-0.28, 0.049, 0.25], size: [0.88, 0.84] },
+      );
+    }
+    if (hasObject('living', 'coffee_table_root')) {
+      list.push(
         { key: 'coffee-table', pos: [-0.28, 0.049, 1.18], size: [1.56, 0.96], opacity: padOpacity * 0.88 },
+      );
+    }
+    if (hasObject('living', 'sofa_root')) {
+      list.push(
         { key: 'sofa-floor', pos: [-0.48, 0.005, 2.38], size: [2.46, 0.98] },
         { key: 'sofa-rug-front', pos: [-0.48, 0.049, 1.94], size: [2.32, 0.34], opacity: padOpacity * 0.65 },
       );
     }
-    if (partIds.has('sleep')) {
-      list.push(
-        { key: 'bed-main', pos: [2.5, 0.004, 0.66], size: [2.18, 1.58] },
-        { key: 'nightstand', pos: [3.05, 0.004, -0.12], size: [0.68, 0.68] },
-        { key: 'wardrobe', pos: [3.28, 0.004, 2.08], size: [0.82, 1.46] },
-      );
+    if (hasObject('sleep', 'bed_root')) {
+      list.push({ key: 'bed-main', pos: [2.5, 0.004, 0.66], size: [2.18, 1.58] });
+    }
+    if (hasObject('sleep', 'nightstand_root')) {
+      list.push({ key: 'nightstand', pos: [3.05, 0.004, -0.12], size: [0.68, 0.68] });
+    }
+    if (hasObject('sleep', 'wardrobe_root')) {
+      list.push({ key: 'wardrobe', pos: [3.28, 0.004, 2.08], size: [0.82, 1.46] });
     }
     return list;
-  }, [padOpacity, partIds]);
+  }, [objectIds, padOpacity, partIds]);
 
   return (
     <group name="room-contact-ao">
@@ -1645,8 +1675,59 @@ function Scene({
   const night = variant === 'night';
   const preset = HOMEPAGE_THEME_PRESETS[variant];
   const envelope = useRef<THREE.Group>(null);
+  const floorUnderlay = useRef<THREE.Group>(null);
   const floorSettled = assembledPartIds.has('floor') || pilot?.failed.includes('floor');
   const wallsSettled = assembledPartIds.has('walls') || pilot?.failed.includes('walls');
+  const furnitureReady = Boolean(floorSettled && wallsSettled);
+  const allAssembled = Boolean(pilot && pilot.total > 0 && assembledPartIds.size >= pilot.total);
+  const laserSchedule = useRef({ elapsed: 0, nextSlot: 0 });
+  const pilotScene = pilot?.scene;
+  const [settledObjects, setSettledObjects] = useState<{ scene: THREE.Group | undefined; ids: ReadonlySet<string> }>(
+    () => ({ scene: pilotScene, ids: new Set() }),
+  );
+  const settledObjectIds = useMemo(
+    () => (settledObjects.scene === pilotScene ? settledObjects.ids : new Set<string>()),
+    [pilotScene, settledObjects],
+  );
+
+  const floorPart = pilot?.parts.find(part => part.id === 'floor');
+  const { floorBaseMaterial, floorGrooveMaterial } = useMemo(() => {
+    const pickMaterial = (name: string) => {
+      const mesh = floorPart?.scene.getObjectByName(name);
+      if (!(mesh instanceof THREE.Mesh)) return null;
+      return Array.isArray(mesh.material) ? mesh.material[0] ?? null : mesh.material;
+    };
+    return {
+      floorBaseMaterial: pickMaterial('floor_base'),
+      floorGrooveMaterial: pickMaterial('floor_groove_x_01'),
+    };
+  }, [floorPart]);
+
+  useEffect(() => {
+    laserSchedule.current = { elapsed: 0, nextSlot: 0 };
+  }, [pilotScene]);
+
+  useFrame((_, delta) => {
+    if (!furnitureReady || reducedMotion || allAssembled) return;
+    laserSchedule.current.elapsed += Math.min(delta, 0.065);
+  });
+
+  const getLaserElapsed = useCallback(() => laserSchedule.current.elapsed, []);
+  const reserveLaserSlot = useCallback(() => {
+    const reserved = reserveLaserStartTime(laserSchedule.current.elapsed, laserSchedule.current.nextSlot);
+    laserSchedule.current.nextSlot = reserved.nextSlot;
+    return reserved.startAt;
+  }, []);
+  const handleObjectAssembled = useCallback((names: readonly string[]) => {
+    if (names.length === 0) return;
+    setSettledObjects((previous) => {
+      const base = previous.scene === pilotScene ? previous.ids : new Set<string>();
+      if (names.every(name => base.has(name))) {
+        return previous.scene === pilotScene ? previous : { scene: pilotScene, ids: base };
+      }
+      return { scene: pilotScene, ids: new Set([...base, ...names]) };
+    });
+  }, [pilotScene]);
   // 光照就绪后下载 MOSS，下载可与最后几束激光并行。
   const roomFullyLoaded = Boolean(
     pilot && pilot.total > 0 && pilot.parts.length >= pilot.total && !pilot.loading,
@@ -1685,32 +1766,75 @@ function Scene({
           <LoadedSceneFillLights variant={variant} />
         </>
       )}
+      {/* 补齐 floor.glb 西北象限底层地砖与砖缝，保证地板整体铺开，木地板 nw_floor 作为上层覆盖其上 */}
+      {floorPart && !wallsSettled && floorBaseMaterial ? (
+        <group ref={floorUnderlay}>
+          <mesh
+            name="nw_floor_underlay"
+            position={[-1.8, -0.002, -1.825]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            receiveShadow
+            material={floorBaseMaterial}
+            raycast={NOOP_RAYCAST}
+          >
+            <planeGeometry args={[3.6, 3.65]} />
+          </mesh>
+          {floorGrooveMaterial ? (
+            <>
+              {[-2.8, -2.0, -1.2, -0.4].map((x, index) => (
+                <mesh
+                  key={`nw-groove-x-${index}`}
+                  position={[x, -0.0011, -1.805]}
+                  receiveShadow
+                  material={floorGrooveMaterial}
+                  raycast={NOOP_RAYCAST}
+                >
+                  <boxGeometry args={[0.018, 0.0014, 3.61]} />
+                </mesh>
+              ))}
+              {[-0.4056, -1.2167, -2.0278, -2.8389].map((z, index) => (
+                <mesh
+                  key={`nw-groove-z-${index}`}
+                  position={[-1.78, -0.0011, z]}
+                  receiveShadow
+                  material={floorGrooveMaterial}
+                  raycast={NOOP_RAYCAST}
+                >
+                  <boxGeometry args={[3.56, 0.0014, 0.018]} />
+                </mesh>
+              ))}
+            </>
+          ) : null}
+        </group>
+      ) : null}
       {pilot?.parts.some(part => part.id === 'walls') ? (
         <group ref={envelope}><RoomEnvelope variant={variant} shadowsReady={assembledPartIds.has('walls')} /></group>
       ) : null}
       {assembledPartIds.has('floor') ? (
-        <RoomContactShadows variant={variant} partIds={assembledPartIds} />
+        <RoomContactShadows variant={variant} partIds={assembledPartIds} objectIds={settledObjectIds} />
       ) : null}
       <MossCameraRig
         variant={variant}
         reducedMotion={reducedMotion}
         enabled={heroVisible}
         readyToLoad={roomFullyLoaded}
-        readyToInstall={Boolean(pilot && assembledPartIds.size >= pilot.total)}
+        readyToInstall={allAssembled}
         highDetail={activeFocus === 'desk' || interactive}
       />
       <Suspense fallback={null}>
         {pilot?.parts.length ? (
-          <SceneModel {...modelProps} scene={pilot.scene} pilot={pilot} assembledPartIds={assembledPartIds} />
+          <SceneModel {...modelProps} scene={pilot.scene} pilot={pilot} assembledPartIds={assembledPartIds} allAssembled={allAssembled} />
         ) : null}
       </Suspense>
       {pilot?.parts.filter(part => !settledParts.has(part.scene)).map(part => {
         if (part.id === 'floor' || part.id === 'walls') return (
           <RoomStructureUnfold key={part.scene.uuid} kind={part.id} part={part.scene}
-            envelope={part.id === 'walls' ? envelope : undefined} canStart={part.id === 'floor' || Boolean(floorSettled)}
+            envelope={part.id === 'walls' ? envelope : floorUnderlay} canStart={part.id === 'floor' || Boolean(floorSettled)}
             reduced={reducedMotion} onExtent={onStructureExtent} onSettled={onPartAssembled} />
         );
-        return <RoomLaserScan key={part.scene.uuid} part={part} canStart={Boolean(floorSettled && wallsSettled)}
+        return <RoomLaserScan key={part.scene.uuid} part={part} canStart={furnitureReady}
+          getElapsed={getLaserElapsed} reserveStartTime={reserveLaserSlot}
+          onObjectSettled={handleObjectAssembled}
           night={night} reduced={reducedMotion} onSettled={onPartAssembled} />;
       })}
       {activeFocus === 'default' && !interactive ? <CameraRig reducedMotion={reducedMotion} holdPose={holdGuideView} /> : null}

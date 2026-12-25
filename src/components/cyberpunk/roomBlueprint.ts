@@ -1,7 +1,7 @@
 import { ROOM, WINDOW } from './room/shared';
 import { DEFAULT_FOCUS, ROOM_CAMERA_NEAR, projectWorldToViewport, resolveResponsiveCameraPose } from './roomCamera';
 import type { CameraPose, Vec3Tuple } from './roomCamera';
-import { roomFloorOffset, type RoomStructure } from './roomEntranceMotion';
+import { roomFloorClipZ, roomWallClipY, type RoomStructure } from './roomEntranceMotion';
 
 type Edge = readonly [Vec3Tuple, Vec3Tuple];
 
@@ -18,15 +18,13 @@ function trace(points: Vec3Tuple[]): Edge[] {
   return points.slice(1).map((point, index) => [points[index], point]);
 }
 
-// floor.glb 的顶面留出西北象限，木地板随 walls.glb 到达。
-const floor = trace([[left, 0, south], [right, 0, south], [right, 0, north], [0, 0, north],
-  [0, 0, 0], [left, 0, 0], [left, 0, south]]);
-const northwest = trace([[left, 0, 0], [left, 0, north], [0, 0, north]]);
+// 地板底层整体铺满全屋，西北象限木地板作为上层随 walls.glb 铺设。
+const floor = trace([[left, 0, south], [right, 0, south], [right, 0, north], [left, 0, north], [left, 0, south]]);
 const floorJoints: Edge[] = [
-  ...[-2, -0.4, 1.2, 2.8].map((x): Edge => [[x, 0, x < 0 ? 0 : north], [x, 0, south]]),
+  ...[-2, -0.4, 1.2, 2.8].map((x): Edge => [[x, 0, north], [x, 0, south]]),
   ...[-5, -1, 3, 7].map((row): Edge => {
     const z = row * ROOM.depth / 18;
-    return [[z < 0 ? 0 : left, 0, z], [right, 0, z]];
+    return [[left, 0, z], [right, 0, z]];
   }),
 ];
 const frame: Edge[] = [
@@ -58,23 +56,42 @@ export function projectBlueprintEdge(edge: Edge, pose: CameraPose, width: number
   return a.depth < ROOM_CAMERA_NEAR ? [endpoint, b] as const : [a, endpoint] as const;
 }
 
+function clipEdgeByMax(edge: Edge, axis: 1 | 2, limit: number): Edge | null {
+  const [from, to] = edge;
+  const a = from[axis];
+  const b = to[axis];
+  if (a > limit && b > limit) return null;
+  if (a <= limit && b <= limit) return edge;
+  const t = (limit - a) / (b - a);
+  const cut: Vec3Tuple = [
+    from[0] + (to[0] - from[0]) * t,
+    from[1] + (to[1] - from[1]) * t,
+    from[2] + (to[2] - from[2]) * t,
+  ];
+  return a > limit ? [cut, to] : [from, cut];
+}
+
 export function projectRoomBlueprint(width: number, height: number, extents: Partial<Record<RoomStructure, number>> = {}) {
   const pose = resolveResponsiveCameraPose(DEFAULT_FOCUS, width, height);
   const floorExtent = extents.floor ?? 1;
   const wallExtent = extents.walls ?? 1;
-  function path(edges: readonly Edge[], transform: (point: Vec3Tuple) => Vec3Tuple) {
-    return edges.flatMap(([a, b]) => {
-      const points = projectBlueprintEdge([transform(a), transform(b)], pose, width, height);
+  function path(edges: readonly Edge[], clip?: (edge: Edge) => Edge | null) {
+    return edges.flatMap((edge) => {
+      const visible = clip ? clip(edge) : edge;
+      if (!visible) return [];
+      const points = projectBlueprintEdge(visible, pose, width, height);
       if (!points) return [];
       const [from, to] = points;
       return [`M${from.x.toFixed(1)} ${from.y.toFixed(1)}L${to.x.toFixed(1)} ${to.y.toFixed(1)}`];
     }).join(' ');
   }
-  const spreadFloor = ([x, y, z]: Vec3Tuple): Vec3Tuple => [x, y, z * floorExtent + roomFloorOffset(floorExtent)];
+  const floorLimit = roomFloorClipZ(floorExtent);
+  const wallLimit = roomWallClipY(wallExtent);
+  const clipFloor = floorExtent < 1 ? (edge: Edge) => clipEdgeByMax(edge, 2, floorLimit) : undefined;
+  const clipWalls = wallExtent < 1 ? (edge: Edge) => clipEdgeByMax(edge, 1, wallLimit) : undefined;
   return {
-    floor: path(floor, spreadFloor),
-    joints: path(floorJoints, spreadFloor),
-    northwest: path(northwest, ([x, y, z]) => [x, y, z * wallExtent + roomFloorOffset(wallExtent)]),
-    frame: path(frame, ([x, y, z]) => [x, y * wallExtent, z]),
+    floor: path(floor, clipFloor),
+    joints: path(floorJoints, clipFloor),
+    frame: path(frame, clipWalls),
   };
 }

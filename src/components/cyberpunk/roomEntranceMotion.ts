@@ -2,16 +2,34 @@ import { ROOM } from './room/shared';
 
 export type RoomStructure = 'floor' | 'walls';
 
-/** 地板北沿的世界坐标在铺展期间不动。 */
-export function roomFloorOffset(extent: number) {
-  return -ROOM.depth / 2 * (1 - extent);
+/** 地板沿 +Z 从北沿铺展到南沿的裁剪面坐标。 */
+export function roomFloorClipZ(extent: number) {
+  return -ROOM.depth / 2 + ROOM.depth * extent;
+}
+
+/** 西北象限木地板沿 +Z 从北沿铺展到房间中线的裁剪面坐标。 */
+export function roomNorthwestClipZ(extent: number) {
+  return (-ROOM.depth / 2) * (1 - extent) || 0;
+}
+
+/** 墙体沿 +Y 从地面升至房顶的裁剪面坐标。 */
+export function roomWallClipY(extent: number) {
+  return ROOM.height * extent;
 }
 
 export function sampleRoomUnfold(part: RoomStructure, elapsed: number) {
   const duration = part === 'floor' ? 0.85 : 1.08;
   const t = Math.min(1, Math.max(0, elapsed / duration));
-  const extent = Math.max(0.015, t * t * (3 - 2 * t));
+  const extent = t * t * (3 - 2 * t);
   return { extent, complete: t === 1 };
+}
+
+export const FURNITURE_STAGGER_STEP = 0.18;
+
+/** 为陆续就绪或同时就绪的家具物件分配错位启动时刻，避免同时弹出。 */
+export function reserveLaserStartTime(now: number, nextSlot: number, step = FURNITURE_STAGGER_STEP) {
+  const startAt = Math.max(now, nextSlot);
+  return { startAt, nextSlot: startAt + step };
 }
 
 export function sampleRoomLaser(elapsed: number, minY: number, maxY: number) {

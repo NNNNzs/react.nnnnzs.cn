@@ -1,21 +1,50 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MOSS_LATCH_TRAVEL, roomFloorOffset, sampleMossHoist, sampleRoomLaser, sampleRoomUnfold } from './roomEntranceMotion';
+import {
+  FURNITURE_STAGGER_STEP,
+  MOSS_LATCH_TRAVEL,
+  reserveLaserStartTime,
+  roomFloorClipZ,
+  roomNorthwestClipZ,
+  roomWallClipY,
+  sampleMossHoist,
+  sampleRoomLaser,
+  sampleRoomUnfold,
+} from './roomEntranceMotion';
 import { ROOM } from './room/shared';
 
-test('地板铺展固定北沿，墙体从墙脚展开并还原完整尺度', () => {
+test('地板与墙体按真实世界坐标裁剪面展开，不压缩比例', () => {
   for (const part of ['floor', 'walls'] as const) {
     const start = sampleRoomUnfold(part, 0);
     const middle = sampleRoomUnfold(part, 0.4);
     const end = sampleRoomUnfold(part, 2);
-    assert(0 < start.extent && start.extent < middle.extent && middle.extent < 1);
+    assert.equal(start.extent, 0);
+    assert(start.extent < middle.extent && middle.extent < 1);
     assert(!middle.complete);
     assert.deepEqual(end, { extent: 1, complete: true });
-    const north = -ROOM.depth / 2;
-    for (const extent of [start.extent, middle.extent, end.extent]) {
-      assert(Math.abs(north * extent + roomFloorOffset(extent) - north) < 1e-9);
-    }
   }
+  assert.equal(roomFloorClipZ(0), -ROOM.depth / 2);
+  assert.equal(roomFloorClipZ(1), ROOM.depth / 2);
+  assert.equal(roomNorthwestClipZ(0), -ROOM.depth / 2);
+  assert.equal(roomNorthwestClipZ(1), 0);
+  assert.equal(roomWallClipY(0), 0);
+  assert.equal(roomWallClipY(1), ROOM.height);
+});
+
+test('同时就绪的家具物件按固定间隔错位启动，晚到物件直接从当前时间启动', () => {
+  let nextSlot = 0;
+  const first = reserveLaserStartTime(0, nextSlot);
+  nextSlot = first.nextSlot;
+  const second = reserveLaserStartTime(0, nextSlot);
+  nextSlot = second.nextSlot;
+  assert.equal(first.startAt, 0);
+  assert.equal(second.startAt, FURNITURE_STAGGER_STEP);
+  assert.equal(nextSlot, FURNITURE_STAGGER_STEP * 2);
+
+  // 弱网下晚到物件在时钟已超过 nextSlot 时立即启动。
+  const late = reserveLaserStartTime(2.5, nextSlot);
+  assert.equal(late.startAt, 2.5);
+  assert.equal(late.nextSlot, 2.5 + FURNITURE_STAGGER_STEP);
 });
 
 test('家具从分片下缘扫描，光束消退后越过完整几何', () => {
