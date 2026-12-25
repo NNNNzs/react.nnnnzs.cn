@@ -10,7 +10,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useSceneStore, PRODUCTION_DEFAULTS } from './useSceneStore';
 import type { HomepageSceneVariant } from './theme';
-import { ROOM_OBJECTS } from './sceneLayout';
+import { ROOM_BOUNDS, ROOM_OBJECTS } from './sceneLayout';
 
 const PD = PRODUCTION_DEFAULTS.lights;
 const isDev = process.env.NODE_ENV === 'development';
@@ -33,17 +33,26 @@ function CeilingBarFixture({
   variant: HomepageSceneVariant;
 }) {
   const bodyColor = variant === 'day' ? '#f8fafc' : '#061522';
+  const fixtureGroupRef = useRef<THREE.Group>(null);
+
+  // 视角高度超过天花板时与单面天花板同步隐藏，避免从屋顶上方俯视时灯条遮挡视线
+  useFrame(({ camera }) => {
+    if (!fixtureGroupRef.current) return;
+    fixtureGroupRef.current.visible = camera.position.y < ROOM_BOUNDS.ceiling;
+  });
 
   return (
     <group position={position}>
-      <mesh>
-        <boxGeometry args={[width, 0.06, 0.06]} />
-        <meshStandardMaterial color={bodyColor} emissive={color} emissiveIntensity={variant === 'day' ? 0.12 : 0.68} toneMapped={false} />
-      </mesh>
-      <mesh position={[0, -0.03, 0]}>
-        <boxGeometry args={[Math.min(width * 0.78, 0.65), 0.016, 0.016]} />
-        <meshStandardMaterial color={variant === 'day' ? '#dbeafe' : '#050611'} emissive={color} emissiveIntensity={variant === 'day' ? 0.05 : 0.26} toneMapped={false} />
-      </mesh>
+      <group ref={fixtureGroupRef}>
+        <mesh>
+          <boxGeometry args={[width, 0.06, 0.06]} />
+          <meshStandardMaterial color={bodyColor} emissive={color} emissiveIntensity={variant === 'day' ? 0.12 : 0.68} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, -0.03, 0]}>
+          <boxGeometry args={[Math.min(width * 0.78, 0.65), 0.016, 0.016]} />
+          <meshStandardMaterial color={variant === 'day' ? '#dbeafe' : '#050611'} emissive={color} emissiveIntensity={variant === 'day' ? 0.05 : 0.26} toneMapped={false} />
+        </mesh>
+      </group>
       <pointLight position={[0, -0.12, 0]} intensity={intensity} color={color} distance={distance} decay={decay} />
     </group>
   );
@@ -355,7 +364,7 @@ export default function CyberpunkLights({
       {ROOM_OBJECTS.ceilingLightBars.map((bar) => (
         <CeilingBarFixture
           key={`ceiling-light-${bar.style}-${bar.position.join('-')}`}
-          position={[bar.position[0], bar.position[1] - 0.12, bar.position[2]]}
+          position={[bar.position[0], ROOM_BOUNDS.ceiling - 0.03, bar.position[2]]}
           width={bar.bounds.width}
           color={
             bar.style === 'cool-purple'

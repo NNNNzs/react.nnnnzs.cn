@@ -19,6 +19,7 @@ import { isStaticShelfBook, measureShelfPlanes, resolveEffectiveArticles, showMo
 import { RoomAssemblyBlueprint } from './RoomAssemblyBlueprint';
 import RoomTransferPortal from './RoomTransferPortal';
 import OutdoorRain from './OutdoorRain';
+import MossCameraRig from './MossCameraRig';
 import SceneLights from './SceneLights';
 import ExteriorEnvironment from './ExteriorEnvironment';
 import { applyPilotLighting, useRoomPilot } from './roomPilot';
@@ -980,7 +981,6 @@ function CursorSteeredCameraControls({
 }) {
   const { camera, gl } = useThree();
   const pressedKeys = useRef(new Set<string>());
-  const pointerNdc = useRef(new THREE.Vector2(0, 0));
   const dragState = useRef<{ active: boolean; button: number; lastX: number; lastY: number; moved: number }>({
     active: false,
     button: 0,
@@ -988,29 +988,46 @@ function CursorSteeredCameraControls({
     lastY: 0,
     moved: 0,
   });
-  const raycasterRef = useRef(new THREE.Raycaster());
   const movementRef = useRef(new THREE.Vector3());
   const forwardRef = useRef(new THREE.Vector3());
   const rightRef = useRef(new THREE.Vector3());
   const upRef = useRef(new THREE.Vector3(0, 1, 0));
   const eulerRef = useRef(new THREE.Euler(0, 0, 0, 'YXZ'));
 
+  // 退出自由探索时自动释放 Pointer Lock，避免鼠标卡死在锁定态
   useEffect(() => {
-    const updateNdc = (clientX: number, clientY: number) => {
-      const rect = gl.domElement.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      pointerNdc.current.set(
-        THREE.MathUtils.clamp(((clientX - rect.left) / rect.width) * 2 - 1, -1, 1),
-        THREE.MathUtils.clamp(-(((clientY - rect.top) / rect.height) * 2 - 1), -1, 1),
-      );
+    if (!enabled && document.pointerLockElement === gl.domElement) {
+      document.exitPointerLock?.();
+    }
+  }, [enabled, gl]);
+
+  useEffect(() => {
+    const applyLookDelta = (dx: number, dy: number, yawScale: number, pitchScale: number) => {
+      // 过滤偶发的异常大跳变，避免解锁或触控板切换瞬间镜头猛甩
+      if (Math.abs(dx) > 260 || Math.abs(dy) > 260) return;
+      const euler = eulerRef.current;
+      euler.setFromQuaternion(camera.quaternion, 'YXZ');
+      euler.y -= dx * yawScale;
+      euler.x = THREE.MathUtils.clamp(euler.x - dy * pitchScale, -Math.PI * 0.44, Math.PI * 0.44);
+      euler.z = 0;
+      camera.quaternion.setFromEuler(euler);
     };
 
     const onPointerDown = (event: PointerEvent) => {
-      updateNdc(event.clientX, event.clientY);
       if (!enabled) return;
       if (event.button !== 0 && event.button !== 2) return;
       const target = event.target;
       if (target instanceof Element && target.closest('button, a, input, textarea, select, [role="button"]')) return;
+
+      // 左键点击 3D 画布时请求 Pointer Lock，进入标准第一人称 FPS 视角控制
+      if (event.button === 0 && target === gl.domElement && document.pointerLockElement !== gl.domElement) {
+        try {
+          gl.domElement.requestPointerLock?.();
+        } catch {
+          // 忽略浏览器拒绝锁定时的异常，自动回退拖拽转向
+        }
+      }
+
       dragState.current = {
         active: true,
         button: event.button,
@@ -1021,8 +1038,16 @@ function CursorSteeredCameraControls({
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      updateNdc(event.clientX, event.clientY);
-      if (!enabled || !dragState.current.active) return;
+      if (!enabled) return;
+
+      // 第一人称鼠标锁定态：直接用 movementX / movementY 控制镜头朝向
+      if (document.pointerLockElement === gl.domElement) {
+        applyLookDelta(event.movementX, event.movementY, 0.0022, 0.002);
+        return;
+      }
+
+      // 未锁定态：保留拖拽画面转向作为无感兜底
+      if (!dragState.current.active) return;
       const dx = event.clientX - dragState.current.lastX;
       const dy = event.clientY - dragState.current.lastY;
       dragState.current.lastX = event.clientX;
@@ -1030,13 +1055,7 @@ function CursorSteeredCameraControls({
       dragState.current.moved += Math.hypot(dx, dy);
       if (dragState.current.moved < 4) return;
       if (dragState.current.button === 2) onRightDragMark?.();
-
-      const euler = eulerRef.current;
-      euler.setFromQuaternion(camera.quaternion, 'YXZ');
-      euler.y -= dx * 0.0032;
-      euler.x = THREE.MathUtils.clamp(euler.x - dy * 0.0026, -Math.PI * 0.44, Math.PI * 0.44);
-      euler.z = 0;
-      camera.quaternion.setFromEuler(euler);
+      applyLookDelta(dx, dy, 0.0032, 0.0026);
     };
 
     const onPointerUp = () => {
@@ -1087,7 +1106,6 @@ function CursorSteeredCameraControls({
   useFrame((_, delta) => {
     if (!enabled) return;
     const dt = Math.min(delta, 0.05);
-    const raycaster = raycasterRef.current;
     const movement = movementRef.current;
     const forward = forwardRef.current;
     const right = rightRef.current;
@@ -1095,35 +1113,19 @@ function CursorSteeredCameraControls({
     const euler = eulerRef.current;
 
     if (pressedKeys.current.size > 0) {
-      const hasW = pressedKeys.current.has('w');
-      // 按 W 时以鼠标光标在屏幕中所指的 3D 射线作为前进方向（RPG 光标领航）
-      if (hasW) {
-        raycaster.setFromCamera(pointerNdc.current, camera);
-        const rayDir = raycaster.ray.direction;
-        const hLen = Math.hypot(rayDir.x, rayDir.z);
-        if (hLen > 0) {
-          forward.set(rayDir.x / hLen, 0, rayDir.z / hLen);
-        }
+      // 标准第一人称 FPS 移动：W/S 严格沿相机当前水平正前方前进/后退，不受屏幕光标位置影响
+      const camDir = camera.getWorldDirection(forward);
+      const hLen = Math.hypot(camDir.x, camDir.z);
+      if (hLen > 1e-4) {
+        forward.set(camDir.x / hLen, 0, camDir.z / hLen);
       } else {
-        const camDir = camera.getWorldDirection(forward);
-        const hLen = Math.hypot(camDir.x, camDir.z);
-        if (hLen > 0) {
-          forward.set(camDir.x / hLen, 0, camDir.z / hLen);
-        }
+        forward.set(0, 0, -1);
       }
-
-      const camCenterDir = camera.getWorldDirection(right);
-      const centerLen = Math.hypot(camCenterDir.x, camCenterDir.z);
-      if (centerLen > 0) {
-        camCenterDir.set(camCenterDir.x / centerLen, 0, camCenterDir.z / centerLen);
-        right.crossVectors(camCenterDir, up).normalize();
-      } else {
-        right.crossVectors(forward, up).normalize();
-      }
+      right.crossVectors(forward, up).normalize();
 
       const moveSpeed = 2.4 * (pressedKeys.current.has('shift') ? 2.4 : 1) * dt;
       movement.set(0, 0, 0);
-      if (hasW) movement.add(forward);
+      if (pressedKeys.current.has('w')) movement.add(forward);
       if (pressedKeys.current.has('s')) movement.sub(forward);
       if (pressedKeys.current.has('d')) movement.add(right);
       if (pressedKeys.current.has('a')) movement.sub(right);
@@ -1137,15 +1139,10 @@ function CursorSteeredCameraControls({
         camera.position.add(movement);
       }
 
-      // 按 W 朝屏幕左/右侧光标行走时，柔和带动镜头水平转向光标方向
-      const cursorSteerYaw = hasW && Math.abs(pointerNdc.current.x) > 0.08
-        ? -pointerNdc.current.x * 1.15
-        : 0;
       const keyYaw = (pressedKeys.current.has('q') ? 1 : 0) - (pressedKeys.current.has('e') ? 1 : 0);
-      const totalYaw = cursorSteerYaw + keyYaw * 1.35;
-      if (totalYaw !== 0) {
+      if (keyYaw !== 0) {
         euler.setFromQuaternion(camera.quaternion, 'YXZ');
-        euler.y += totalYaw * dt;
+        euler.y += keyYaw * 1.35 * dt;
         euler.z = 0;
         camera.quaternion.setFromEuler(euler);
       }
@@ -1198,38 +1195,79 @@ function SceneHotspots({ presets, onSelect }: { presets: Record<FocusKey, FocusP
 
 function RoomEnvelope({
   variant,
-  sunLab,
   realtimeSunActive,
 }: {
   variant: HomepageSceneVariant;
-  sunLab?: SunLabConfig;
   realtimeSunActive: boolean;
 }) {
   const wallColor = variant === 'day' ? '#f1f5f9' : '#171d29';
+  const ceilingColor = variant === 'day' ? '#e8eef5' : '#111622';
   const castShadows = realtimeSunActive;
-  const showRoof = realtimeSunActive && Boolean(sunLab?.showRoof);
-  const showSouthWall = realtimeSunActive && Boolean(sunLab?.showSouthWall);
+  const westBaseboardRef = useRef<THREE.Mesh>(null);
+  const southBaseboardRef = useRef<THREE.Mesh>(null);
+
+  // 与单面西墙、南墙保持一致：相机越出对应墙体外部时同步隐藏踢脚线，避免遮挡外部视角
+  useFrame(({ camera }) => {
+    if (westBaseboardRef.current) {
+      westBaseboardRef.current.visible = camera.position.x > -3.6;
+    }
+    if (southBaseboardRef.current) {
+      southBaseboardRef.current.visible = camera.position.z < 3.65;
+    }
+  });
+
   return (
     <>
-      <mesh position={[-3.6, 2.425, 0]} rotation={[0, Math.PI / 2, 0]} castShadow={castShadows} receiveShadow={castShadows}>
+      {/* 日间与夜间保持完全一致的墙体与踢脚线：西/南踢脚线复刻 walls.glb 中 east_baseboard 的 M_BlackMetal 材质与 9cm×18cm 截面，并在四角直角对齐无重叠 */}
+      <mesh position={[-3.6, 2.425, 0]} rotation={[0, Math.PI / 2, 0]} receiveShadow={castShadows}>
         <planeGeometry args={[7.3, 4.85]} />
-        <meshStandardMaterial color={wallColor} roughness={0.9} shadowSide={THREE.DoubleSide} />
+        <meshStandardMaterial color={wallColor} roughness={0.9} />
       </mesh>
-      <mesh position={[3.6, 2.425, 0]} rotation={[0, -Math.PI / 2, 0]} castShadow={castShadows} receiveShadow={castShadows}>
+      <mesh ref={westBaseboardRef} position={[-3.555, 0.09, 0.0725]} receiveShadow={castShadows}>
+        <boxGeometry args={[0.09, 0.18, 7.155]} />
+        <meshStandardMaterial color="#0b0e14" metalness={0.75} roughness={0.38} />
+      </mesh>
+      <mesh position={[3.6, 2.425, 0]} rotation={[0, -Math.PI / 2, 0]} receiveShadow={castShadows}>
         <planeGeometry args={[7.3, 4.85]} />
-        <meshStandardMaterial color={wallColor} roughness={0.9} shadowSide={THREE.DoubleSide} />
+        <meshStandardMaterial color={wallColor} roughness={0.9} />
       </mesh>
-      {showSouthWall ? (
-        <mesh position={[0, 2.425, 3.65]} rotation={[0, Math.PI, 0]} castShadow={castShadows} receiveShadow={castShadows}>
-          <planeGeometry args={[7.4, 4.85]} />
-          <meshStandardMaterial color={wallColor} roughness={0.9} shadowSide={THREE.DoubleSide} />
-        </mesh>
-      ) : null}
-      {showRoof ? (
-        <mesh position={[0, 4.85, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow={castShadows} receiveShadow={castShadows}>
-          <planeGeometry args={[7.4, 7.4]} />
-          <meshStandardMaterial color={wallColor} roughness={0.92} shadowSide={THREE.DoubleSide} />
-        </mesh>
+      <mesh position={[0, 2.425, 3.65]} rotation={[0, Math.PI, 0]} receiveShadow={castShadows}>
+        <planeGeometry args={[7.2, 4.85]} />
+        <meshStandardMaterial color={wallColor} roughness={0.9} />
+      </mesh>
+      <mesh ref={southBaseboardRef} position={[-0.0275, 0.09, 3.605]} receiveShadow={castShadows}>
+        <boxGeometry args={[6.965, 0.18, 0.09]} />
+        <meshStandardMaterial color="#0b0e14" metalness={0.75} roughness={0.38} />
+      </mesh>
+      <mesh position={[0, 4.85, 0]} rotation={[Math.PI / 2, 0, 0]} receiveShadow={castShadows}>
+        <planeGeometry args={[7.2, 7.3]} />
+        <meshStandardMaterial color={ceilingColor} roughness={0.92} />
+      </mesh>
+
+      {/* 实时日光启用时，使用完全隐形的厚实体遮光壳写入 Shadow Map（colorWrite=false 不参与画面绘制，无外伸穿帮与光栅叠加） */}
+      {castShadows ? (
+        <>
+          <mesh position={[-3.74, 2.425, 0]} castShadow>
+            <boxGeometry args={[0.32, 5.4, 8.0]} />
+            <meshBasicMaterial colorWrite={false} depthWrite={false} shadowSide={THREE.DoubleSide} />
+          </mesh>
+          <mesh position={[3.74, 2.425, 0]} castShadow>
+            <boxGeometry args={[0.32, 5.4, 8.0]} />
+            <meshBasicMaterial colorWrite={false} depthWrite={false} shadowSide={THREE.DoubleSide} />
+          </mesh>
+          <mesh position={[0, 2.425, 3.79]} castShadow>
+            <boxGeometry args={[8.0, 5.4, 0.32]} />
+            <meshBasicMaterial colorWrite={false} depthWrite={false} shadowSide={THREE.DoubleSide} />
+          </mesh>
+          <mesh position={[0, 4.99, 0]} castShadow>
+            <boxGeometry args={[8.0, 0.32, 8.0]} />
+            <meshBasicMaterial colorWrite={false} depthWrite={false} shadowSide={THREE.DoubleSide} />
+          </mesh>
+          <mesh position={[0, -0.15, 0]} castShadow>
+            <boxGeometry args={[8.0, 0.32, 8.0]} />
+            <meshBasicMaterial colorWrite={false} depthWrite={false} shadowSide={THREE.DoubleSide} />
+          </mesh>
+        </>
       ) : null}
     </>
   );
@@ -1261,12 +1299,12 @@ function SunLabLights({ config }: { config: SunLabConfig }) {
         intensity={solar.effectiveIntensity}
         castShadow
         shadow-mapSize={[2048, 2048]}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.028}
-        shadow-camera-left={-5.5}
-        shadow-camera-right={5.5}
-        shadow-camera-top={5.5}
-        shadow-camera-bottom={-5.5}
+        shadow-bias={-0.00015}
+        shadow-normalBias={0.004}
+        shadow-camera-left={-7.8}
+        shadow-camera-right={7.8}
+        shadow-camera-top={7.8}
+        shadow-camera-bottom={-7.8}
         shadow-camera-near={1}
         shadow-camera-far={30}
       />
@@ -1365,6 +1403,10 @@ function Scene({
 }) {
   const night = variant === 'night';
   const preset = HOMEPAGE_THEME_PRESETS[variant];
+  // MOSS 放到最后加载：等全部房间分片和烘焙光照都就绪后再触发请求
+  const roomFullyLoaded = Boolean(
+    pilot && pilot.total > 0 && pilot.parts.length >= pilot.total && !pilot.loading,
+  );
   const modelProps = {
     variant,
     sunLab,
@@ -1400,8 +1442,9 @@ function Scene({
         </>
       )}
       {pilot?.parts.some(p => p.id === 'walls') ? (
-        <RoomEnvelope variant={variant} sunLab={sunLab} realtimeSunActive={realtimeSunActive} />
+        <RoomEnvelope variant={variant} realtimeSunActive={realtimeSunActive} />
       ) : null}
+      <MossCameraRig variant={variant} reducedMotion={reducedMotion} enabled={heroVisible} readyToLoad={roomFullyLoaded} />
       <Suspense fallback={<LoadingModel variant={variant} />}>
         {pilot === undefined ? (
           <LoadingModel variant={variant} />
@@ -1433,6 +1476,7 @@ function HeroInterfaceOverlay({
   showScrollCue,
   focusPresets,
   interactiveMode,
+  pointerLocked,
   activeFocusKey,
   isDefaultMode,
   onHotspotActivate,
@@ -1446,6 +1490,7 @@ function HeroInterfaceOverlay({
   showScrollCue: boolean;
   focusPresets: Record<FocusKey, FocusPreset>;
   interactiveMode: boolean;
+  pointerLocked: boolean;
   activeFocusKey: FocusKey;
   isDefaultMode: boolean;
   onHotspotActivate: (key: FocusKey) => void;
@@ -1575,25 +1620,29 @@ function HeroInterfaceOverlay({
 
       {interactiveMode ? (
         <>
-          {/* 自由探索中心视线聚焦准星 */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center"
-          >
-            <div className={`relative flex h-7 w-7 items-center justify-center rounded-full border ${
-              isDay
-                ? 'border-sky-500/55 bg-white/20 shadow-[0_0_12px_rgba(14,165,233,0.28)]'
-                : 'border-cyan-300/55 bg-cyan-300/5 shadow-[0_0_14px_rgba(34,211,238,0.35)]'
-            }`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${isDay ? 'bg-sky-600' : 'bg-cyan-200 shadow-[0_0_8px_rgba(34,211,238,0.95)]'}`} />
+          {/* 仅在鼠标已锁定（无系统光标）时显示屏幕中央 FPS 准星，避免系统光标与准星同时出现 */}
+          {pointerLocked ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+            >
+              <div className={`relative flex h-7 w-7 items-center justify-center rounded-full border ${
+                isDay
+                  ? 'border-sky-500/55 bg-white/20 shadow-[0_0_12px_rgba(14,165,233,0.28)]'
+                  : 'border-cyan-300/55 bg-cyan-300/5 shadow-[0_0_14px_rgba(34,211,238,0.35)]'
+              }`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${isDay ? 'bg-sky-600' : 'bg-cyan-200 shadow-[0_0_8px_rgba(34,211,238,0.95)]'}`} />
+              </div>
             </div>
-          </div>
+          ) : null}
           <div className={`absolute bottom-24 left-4 right-4 z-20 mx-auto max-w-md border px-4 py-2.5 text-center text-xs tracking-[0.14em] backdrop-blur md:bottom-8 ${
             isDay
               ? 'border-sky-500/35 bg-white/84 text-sky-950/85 shadow-[0_6px_24px_rgba(14,165,233,0.14)]'
               : 'border-cyan-300/35 bg-[#050611]/78 text-cyan-100/82 shadow-[0_0_34px_rgba(34,211,238,0.16)]'
           }`}>
-            移动鼠标光标引导方向，按 W 朝光标所指方向行走；ASD 平移，拖拽画面或 QE 转向，Shift 加速，Space/Ctrl 升降，Esc 或双击退出。
+            {pointerLocked
+              ? '移动鼠标环视，WASD 移动，QE 旋转，Shift 加速，Space/Ctrl 升降，按 Esc 恢复鼠标。'
+              : '点击画面锁定鼠标进入第一人称视角（或拖拽转向），WASD 移动，Esc 退出探索。'}
           </div>
         </>
       ) : null}
@@ -2088,12 +2137,31 @@ export default function LoadedSceneBanner({
     setSelectedBookNode(null);
   }, []);
 
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [pointerLocked, setPointerLocked] = useState(false);
+
+  useEffect(() => {
+    const syncLock = () => {
+      setPointerLocked(Boolean(canvasRef.current && document.pointerLockElement === canvasRef.current));
+    };
+    document.addEventListener('pointerlockchange', syncLock);
+    return () => document.removeEventListener('pointerlockchange', syncLock);
+  }, []);
+
   const enterFreeExplore = useCallback(() => {
     setInteractive(true);
     setHoveredServerNode(null);
     setSelectedServerNode(null);
     setHoveredBookNode(null);
     setSelectedBookNode(null);
+    // 点击「自由探索」或双击画面时一步锁定鼠标，直接进入无系统光标的第一人称视角
+    if (canvasRef.current && document.pointerLockElement !== canvasRef.current) {
+      try {
+        canvasRef.current.requestPointerLock?.();
+      } catch {
+        // 键盘触发等非点击手势被浏览器拒绝时静默保持未锁定态
+      }
+    }
   }, []);
 
   const handleSceneDoubleClick = useCallback(() => {
@@ -2156,7 +2224,7 @@ export default function LoadedSceneBanner({
       {(!sceneReady || canvasFailed) && <RoomAssemblyBlueprint />}
       <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-300" style={{ opacity: canvasReady && !canvasFailed ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary onFailure={() => setCanvasFailed(true)}>
-          <Canvas onCreated={({ gl }) => { gl.localClippingEnabled = true; setCanvasReady(true); }} shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
+          <Canvas onCreated={({ gl }) => { canvasRef.current = gl.domElement; gl.localClippingEnabled = true; setCanvasReady(true); }} shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
             <Scene
               pilot={pilot}
               variant={variant}
@@ -2257,6 +2325,7 @@ export default function LoadedSceneBanner({
         showScrollCue={showScrollCue}
         focusPresets={focusPresets}
         interactiveMode={interactive}
+        pointerLocked={pointerLocked}
         activeFocusKey={activeFocus}
         isDefaultMode={isDefaultMode}
         onHotspotActivate={handleFocusSelect}
