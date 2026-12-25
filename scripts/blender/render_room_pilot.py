@@ -1,4 +1,5 @@
 """用独立 Blender 进程渲染样板副本，不写回工程。"""
+import argparse
 from math import radians
 from pathlib import Path
 import sys
@@ -13,7 +14,16 @@ out = Path(__file__).resolve().parents[2] / 'assets/blender/room-pilot'
 if not bpy.app.background or not scene.objects.get('nw_wall'):
     raise RuntimeError('预览仅适用于独立打开的样板副本')
 
-mode = sys.argv[sys.argv.index('--') + 1]
+parser = argparse.ArgumentParser()
+parser.add_argument('mode', choices=('day', 'night', 'clay'))
+parser.add_argument('views', nargs='*')
+parser.add_argument('--output', type=Path, default=out)
+parser.add_argument('--size', nargs=2, type=int)
+parser.add_argument('--samples', type=int)
+args = parser.parse_intermixed_args(sys.argv[sys.argv.index('--') + 1:])
+mode = args.mode
+out = args.output
+out.mkdir(parents=True, exist_ok=True)
 views = {
     'overview': ((-2.85, -2.9, 2.2), (.25, 1.35, 1.02), 68),
     'desk': ((-2.16, .1, 2.08), (-2.16, 2.38, 1.24), 40),
@@ -21,12 +31,17 @@ views = {
     'northwest': ((-3.25, -1.21, 1.54), (-1.5, 2.1, 1.02), 58),
     'drawer': ((-1.04, .87, 1.51), (-.42, 1.7, 1.13), 45),
 }
+detail_views = {
+    'bookshelf': ((.82, 2.05, 1.56), (3.08, 2.05, 1.36), 46),
+    'sleep': ((-.55, -2.65, 1.75), (2.56, -.66, .72), 44),
+    'sofa': ((-.85, -.62, 1.57), (.7, -2.46, .52), 52),
+}
 scene.render.engine = 'CYCLES'
-scene.cycles.samples = 8 if mode == 'clay' else 20
+scene.cycles.samples = args.samples or (8 if mode == 'clay' else 20)
 scene.cycles.max_bounces = 4
 scene.cycles.use_denoising = True
 scene.render.resolution_percentage = 100
-scene.render.resolution_x, scene.render.resolution_y = (1120, 506) if mode == 'clay' else (1680, 759)
+scene.render.resolution_x, scene.render.resolution_y = args.size or ((1120, 506) if mode == 'clay' else (1680, 759))
 scene.render.image_settings.file_format = 'PNG'
 scene.render.film_transparent = False
 scene.use_nodes = False
@@ -89,7 +104,12 @@ for mat in bpy.data.materials:
     if not shader:
         continue
     if mat.name in colors:
-        shader.inputs['Base Color'].default_value = tuple((v/255)**2.2 for v in bytes.fromhex(colors[mat.name])) + (1,)
+        color = tuple((v/255)**2.2 for v in bytes.fromhex(colors[mat.name])) + (1,)
+        tint = mat.node_tree.nodes.get('Upholstery tint')
+        if tint:
+            tint.inputs[7].default_value = color
+        else:
+            shader.inputs['Base Color'].default_value = color
         if not night:
             shader.inputs['Metallic'].default_value *= .48
     if mat.name.startswith('M_Emit_'):
@@ -141,14 +161,14 @@ def floor_probe():
 
 camera = scene.camera
 camera.data.sensor_fit = 'VERTICAL'
-for name in sys.argv[sys.argv.index('--') + 2:] or views:
+for name in args.views or views:
     if name == 'atlas':
         runpy.run_path(str(Path(__file__).with_name('bake_room_lighting.py')))['bake'](scene, mode)
         continue
     if name == 'probe':
         floor_probe()
         continue
-    position, target, fov = views[name]
+    position, target, fov = (views | detail_views)[name]
     camera.location = position
     camera.rotation_euler = (Vector(target)-Vector(position)).to_track_quat('-Z', 'Y').to_euler()
     camera.data.angle_y = radians(fov)

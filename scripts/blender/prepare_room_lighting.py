@@ -1,6 +1,8 @@
-"""通过交互式 Blender MCP 从已保存的 P1 生成独立的烘焙工程。"""
+"""从已保存的 P1 生成烘焙工程，或从已有光照工程重新导出 GLB。"""
+import argparse
 from math import radians
 from pathlib import Path
+import sys
 
 import bmesh
 import bpy
@@ -91,14 +93,14 @@ def pack(targets):
     return targets
 
 
-def export(scene):
-    OUTPUT.mkdir(parents=True, exist_ok=True)
+def export(scene, path=OUTPUT / 'room.glb'):
+    path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.object.select_all(action='DESELECT')
     for obj in scene.objects:
         if (not obj.hide_viewport and not obj.hide_render and not obj.get('collider')
                 and not obj.name.startswith('collider_') and obj.type in {'MESH', 'EMPTY'}):
             obj.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=str(OUTPUT / 'room.glb'), use_selection=True,
+    bpy.ops.export_scene.gltf(filepath=str(path), use_selection=True,
                               export_format='GLB', export_apply=True, export_yup=True,
                               export_cameras=False, export_lights=False, export_materials='EXPORT')
     bpy.ops.object.select_all(action='DESELECT')
@@ -118,3 +120,13 @@ def prepare():
     bpy.context.view_layer.objects.active = scene.objects['nw_floor']
     bpy.ops.wm.save_as_mainfile(filepath=str(LIGHTING), compress=True)
     return dict(count=len(targets), file=str(LIGHTING), bytes=(OUTPUT / 'room.glb').stat().st_size)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--export-glb', type=Path, required=True)
+    args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
+    scene = bpy.context.scene
+    if scene.get('pilot_stage') != 'P2':
+        parser.error('请打开 room-pilot 光照工程')
+    export(scene, args.export_glb.resolve())

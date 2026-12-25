@@ -1,4 +1,5 @@
 """从候选 GLB 的实际属性生成首页绑定清单。依赖 Python 3 与 NumPy。"""
+import argparse
 import base64
 import hashlib
 import json
@@ -8,8 +9,10 @@ import struct
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / 'public/models/room-pilot/v1'
-SOURCE = ROOT / 'assets/blender/room-pilot-lighting.blend'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--directory', type=Path, default=ROOT / 'public/models/room-pilot/v1')
+parser.add_argument('--blend', type=Path, default=ROOT / 'assets/blender/room-pilot-lighting.blend')
+args = parser.parse_args()
 
 
 def glb(path):
@@ -28,7 +31,7 @@ def read(index):
 
 
 def asset(name):
-    data = (OUT / name).read_bytes()
+    data = (args.directory / name).read_bytes()
     digest = base64.b64encode(hashlib.sha256(data).digest()).decode()
     info = dict(file=name, bytes=len(data), integrity='sha256-' + digest)
     if name.endswith('.png'):
@@ -64,7 +67,7 @@ def coverage(triangles):
     return dict(coveredPixels=int(np.count_nonzero(pixels)), overlappingPixels=int((pixels > 1).sum()))
 
 
-model, binary = glb(OUT / 'room.glb')
+model, binary = glb(args.directory / 'room.glb')
 original, _ = glb(ROOT / 'public/models/cyberpunk-homepage-room.glb')
 before, after = hierarchy(original), hierarchy(model)
 protected = [n for n in before if n.endswith(('_screen', '_root')) or
@@ -100,12 +103,15 @@ stats = coverage(np.concatenate(triangles))
 print(len(receivers), stats)
 if stats['overlappingPixels'] or len(receivers) < 125:
     raise ValueError('光照图集覆盖异常')
+source = 'Project Blender geometry and procedural textures'
+if any(image['name'].startswith('upholstery-') for image in model.get('images', [])):
+    source += '; upholstery maps adapted from Poly Haven Denim Fabric 05 (CC0)'
 manifest = dict(version='v1', model=asset('room.glb'), receivers=receivers,
                 uvChannel=1, flipY=False, encoding='sRGB', environmentScale=8,
-                source='Project Blender geometry and procedural textures, no external assets',
-                sourceSha256=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
+                source=source,
+                sourceSha256=hashlib.sha256(args.blend.read_bytes()).hexdigest(),
                 stats=dict(nodes=len(after), protected=len(protected), triangles=count, **stats))
 for mode, scale in [('day', 4), ('night', 20)]:
     manifest[mode] = dict(light=asset(mode+'-light.png'), environment=asset(mode+'-env.png'),
                           lightScale=scale)
-(OUT / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True)+'\n')
+(args.directory / 'manifest.json').write_text(json.dumps(manifest, indent=2, sort_keys=True)+'\n')

@@ -31,7 +31,12 @@ test('real split GLB: wait for mounted article geometry, replace only its shelf,
   const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
   const { measureShelfPlanes, showMountedShelfBooks } = await import('./bookshelfVisibility');
   const bytes = new Uint8Array(readFileSync('public/models/room-pilot/v1/assembly/library.glb'));
-  const { scene } = await new GLTFLoader().parseAsync(bytes.buffer, '');
+  // Keep the real scene and mesh hierarchy. Supply a texture object because Node has no image decoder.
+  const loader = new GLTFLoader().register(() => ({
+    name: 'OfflineShelfTextures',
+    loadTexture: async () => new THREE.Texture(),
+  }));
+  const { scene } = await loader.parseAsync(bytes.buffer, '');
   const shelves = measureShelfPlanes(scene);
   assert.deepEqual(shelves.map(s => s.shelfIndex), [0, 1, 2, 3, 4]);
   assert.equal(measureShelfPlanes(undefined).length, 0);

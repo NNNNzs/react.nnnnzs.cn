@@ -146,6 +146,41 @@ node --test scripts/blender/room-assembly.test.cjs
 
 本地按常规方式运行博客，在首页或 `/preview/room` 关闭浏览器缓存、限制网络速度。检查地板先出现、持续可读的标题、已加载分区能够聚焦、退出后回到总览；可单独阻断一个分片再重试，核对已加载的房间仍保留。减少动态效果偏好下不播放扫描显影。
 
+### 木质层板与织物软包
+
+`room-pilot-lighting.blend` 是当前首页分片的可编辑源。六层书架使用沿长边展开的橡木纹，复用桌板贴图，并用 10 毫米倒角区分木层板与金属侧框。床枕与沙发坐垫由逐级收拢的截面形成鼓面，盖毯沿床尾和两侧垂下，保留压毯带。织物底色、OpenGL 法线和粗糙度来自 [Poly Haven Denim Fabric 05](https://polyhaven.com/a/denim_fabric_05)（CC0），分别以 512 × 512、512 × 512 和 256 × 256 随资产分发。织物平铺尺度为 0.3 米，底色保留昼夜调色，法线强度为 0.34。起居与睡眠区共用三张贴图。
+
+| 首页分片指标 | 基线 `21ce027` | 木质层板与织物软包 |
+| --- | ---: | ---: |
+| GLB 几何分片合计 | 7,157,736 B | 7,059,188 B |
+| 共享贴图合计 | 1,538,534 B | 1,592,777 B |
+| 索引三角形 | 109,806 | 104,702 |
+| glTF 绘制图元 | 441 | 441 |
+| 光照图接收网格 | 137 | 137 |
+
+从当前 `.blend` 导出候选，在临时目录验证后将整包 GLB、两份清单及分片同步进 `public/models/room-pilot/v1/`。光照接收网格、索引与 UV1 均保持一致，继续使用四张光照和环境图。Blender 5.1.2 重复导出时，基础 UV 存在约 2.4 × 10⁻⁷ 的浮点波动，因此每次都以当次 GLB 生成新清单与分片。分片 URL 根据内容哈希更新，初始地板请求保持 27,772 B，素材随应用镜像发布。
+
+```sh
+room_candidate=$(mktemp -d)
+room_source=assets/blender/room-pilot-lighting.blend
+blender --background "$room_source" --python-exit-code 1 \
+  --python scripts/blender/prepare_room_lighting.py -- --export-glb "$room_candidate/room.glb"
+cp public/models/room-pilot/v1/{day-light,night-light,day-env,night-env}.png "$room_candidate/"
+python3 scripts/blender/room_pilot_manifest.py --directory "$room_candidate" --blend "$room_source"
+python3 scripts/blender/split_room_pilot.py --directory "$room_candidate"
+```
+
+[软包建模脚本](../../../scripts/blender/refine_room_pilot.py)可以从 `21ce027` 的 `room-pilot-lighting.blend` 在独立目录重新生成工程与整包 GLB。分别用 `room_source` 指向旧工程和新工程，以固定分辨率、曝光和镜头比较日夜画面。
+
+```sh
+blender --background "$room_source" --python-exit-code 1 \
+  --python scripts/blender/render_room_pilot.py -- day overview bookshelf sleep sofa \
+  --size 1440 900 --samples 12 --output "$room_candidate/day"
+blender --background "$room_source" --python-exit-code 1 \
+  --python scripts/blender/render_room_pilot.py -- night overview bookshelf sleep sofa \
+  --size 1440 900 --samples 12 --output "$room_candidate/night"
+```
+
 ### 房外远景与原有室内机位
 
 [ExteriorEnvironment](../../../src/components/cyberpunk/ExteriorEnvironment.tsx) 在 WebGL 准备好时就画 360° 城市、薄雾和透视网格，不等任何 GLB。昼夜共享确定性楼群轮廓，夜间增加少量窗灯，不画常驻的房间底座光圈；分片到达时的短暂传送阵保持不变。窗洞直接看同一座城市，不再单铺一张窗景。远景用一个背景绘制调用和运行时画布纹理；不用下载新图片，不参与拾取。原有光照、共享材质图片仍会按需请求。

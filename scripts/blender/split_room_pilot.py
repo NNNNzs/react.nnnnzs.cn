@@ -1,4 +1,5 @@
 """无损裁剪 Blender 导出的静态 GLB；不改原始 .blend/GLB，不需要重新烘焙。"""
+import argparse
 import base64
 import copy
 import hashlib
@@ -140,6 +141,9 @@ def generate(base=BASE, out=OUT):
 
 
 if __name__ == "__main__":
-    result = generate()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--directory', type=Path, default=BASE)
+    args = parser.parse_args()
+    result = generate(args.directory, args.directory / 'assembly')
     for p in result["parts"]:
         print(p["id"], p["bytes"], "+", ", ".join(p["images"]))

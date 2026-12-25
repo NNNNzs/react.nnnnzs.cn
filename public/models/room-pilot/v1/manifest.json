@@ -24,9 +24,9 @@
   "environmentScale": 8,
   "flipY": false,
   "model": {
-    "bytes": 8681344,
+    "bytes": 8639456,
     "file": "room.glb",
-    "integrity": "sha256-W5spb1Y8+IryY26pe2GplxPIWG0cqnnqEttxipcXR/w="
+    "integrity": "sha256-UfjMGgo0qxy0o0lBz23edBO5QPDnQnDr8R1fOqiNLd4="
   },
   "night": {
     "environment": {
@@ -188,14 +188,14 @@
     "wheel_cap_04": "Satin",
     "wheel_cap_05": "Satin"
   },
-  "source": "Project Blender geometry and procedural textures, no external assets",
-  "sourceSha256": "03d8dd05cbfb5d2ba3832e9f5d44222989f37e41f4308891825e13c7c22cfe86",
+  "source": "Project Blender geometry and procedural textures; upholstery maps adapted from Poly Haven Denim Fabric 05 (CC0)",
+  "sourceSha256": "2fd66915453166e894ce02c36d0b93d5e69c403d3c21bfe27dece936c2f90e93",
   "stats": {
     "coveredPixels": 2484834,
     "nodes": 342,
     "overlappingPixels": 0,
     "protected": 80,
-    "triangles": 109806
+    "triangles": 104702
   },
   "uvChannel": 1,
   "version": "v1"

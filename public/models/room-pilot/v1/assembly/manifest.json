@@ -1,5 +1,5 @@
 {
-  "sourceIntegrity": "sha256-W5spb1Y8+IryY26pe2GplxPIWG0cqnnqEttxipcXR/w=",
+  "sourceIntegrity": "sha256-UfjMGgo0qxy0o0lBz23edBO5QPDnQnDr8R1fOqiNLd4=",
   "parts": [
     {
       "id": "floor",
@@ -21,9 +21,13 @@
     {
       "id": "living",
       "file": "living.glb",
-      "bytes": 844036,
-      "integrity": "sha256-j6k5Iqqn6jmlN+jBGNLr9ItS3CJcO4t5ihxxYpLQTP8=",
-      "images": []
+      "bytes": 862836,
+      "integrity": "sha256-uirW1FuVVk7rcWDyFMSlGwPNILPdSDBhOE6mNXfnW8Q=",
+      "images": [
+        "upholstery-normal-89db936f6e.jpg",
+        "upholstery-color-044530e567.jpg",
+        "upholstery-roughness-fc13a49f41.png"
+      ]
     },
     {
       "id": "desk",
@@ -49,16 +53,22 @@
     {
       "id": "library",
       "file": "library.glb",
-      "bytes": 2407880,
-      "integrity": "sha256-3HywHvdaUZjRWzq7OpEuL5MovVdtwTEkGUwic9tvJsI=",
-      "images": []
+      "bytes": 2408192,
+      "integrity": "sha256-1UIhcig7sulJ+UWf0D2lew+RRcZ6dlxi6acSoChk3go=",
+      "images": [
+        "NW_Oak-ab8e3b1769.png"
+      ]
     },
     {
       "id": "sleep",
       "file": "sleep.glb",
-      "bytes": 1786380,
-      "integrity": "sha256-1F9ajp9vbT3Er0+auFFNMtHlpd1QT3YLZLCeSVy4GzI=",
-      "images": []
+      "bytes": 1668720,
+      "integrity": "sha256-G51UioMVesezteo/CZitW9kbDALcpvZSW/DxiXWjwmA=",
+      "images": [
+        "upholstery-normal-89db936f6e.jpg",
+        "upholstery-color-044530e567.jpg",
+        "upholstery-roughness-fc13a49f41.png"
+      ]
     },
     {
       "id": "details",
@@ -111,6 +121,21 @@
       "file": "NW_JavaLogo-e3b7a676b3.png",
       "bytes": 26024,
       "integrity": "sha256-47emdrOhFcwG5Gt4U/dE0odGyVg61PcRL2iTt4yTw7I="
+    },
+    "upholstery-normal-89db936f6e.jpg": {
+      "file": "upholstery-normal-89db936f6e.jpg",
+      "bytes": 12807,
+      "integrity": "sha256-iduTb25Y7KqFQnJqF1tBOx3RtRwSeZ2yLYWlPLL6RVg="
+    },
+    "upholstery-color-044530e567.jpg": {
+      "file": "upholstery-color-044530e567.jpg",
+      "bytes": 4324,
+      "integrity": "sha256-BEUw5WfKW2H4a7/zFXrS4Q+bgDcdteW3fnYRTw9LjyE="
+    },
+    "upholstery-roughness-fc13a49f41.png": {
+      "file": "upholstery-roughness-fc13a49f41.png",
+      "bytes": 37112,
+      "integrity": "sha256-/BOkn0ExjQWDvnTTn3ZkMnWUEg4Dvp+fmzAgk/e9uqw="
     }
   }
 }
