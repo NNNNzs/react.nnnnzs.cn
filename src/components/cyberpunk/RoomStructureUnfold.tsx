@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { hideRoomPartTargets, type RoomPartVisibilityGate } from './roomPartVisibility';
 import * as THREE from 'three';
 import {
   roomFloorClipZ,
@@ -25,9 +26,10 @@ type UnfoldState = {
   restore: () => void;
 };
 
-export default function RoomStructureUnfold({ kind, part, envelope, canStart, reduced, onExtent, onSettled }: {
+export default function RoomStructureUnfold({ kind, part, visibilityGate, envelope, canStart, reduced, onExtent, onSettled }: {
   kind: RoomStructure;
   part: THREE.Group;
+  visibilityGate: RoomPartVisibilityGate;
   envelope?: RefObject<THREE.Group | null>;
   canStart: boolean;
   reduced: boolean;
@@ -37,14 +39,14 @@ export default function RoomStructureUnfold({ kind, part, envelope, canStart, re
   const animation = useRef<UnfoldState | null>(null);
   useLayoutEffect(() => {
     if (reduced) {
+      visibilityGate.open();
       onSettled(part);
       return;
     }
 
     const roots = envelope?.current ? [part, envelope.current] : [part];
     const timber = kind === 'walls' ? part.getObjectByName('nw_floor') : undefined;
-    const visibility = roots.map(object => ({ object, visible: object.visible }));
-    roots.forEach(root => { root.visible = false; });
+    const show = hideRoomPartTargets(roots);
 
     const primaryPlane = kind === 'floor'
       ? new THREE.Plane(new THREE.Vector3(0, 0, -1), roomFloorClipZ(0))
@@ -97,10 +99,6 @@ export default function RoomStructureUnfold({ kind, part, envelope, canStart, re
       }
     }
 
-    function show() {
-      for (const { object, visible } of visibility) object.visible = visible;
-    }
-
     function restore() {
       for (const [material, original] of prior) {
         material.clippingPlanes = original.planes;
@@ -113,8 +111,13 @@ export default function RoomStructureUnfold({ kind, part, envelope, canStart, re
 
     updateMaterials();
     animation.current = { elapsed: 0, started: false, updateMaterials, apply, show, restore };
-    return () => { restore(); animation.current = null; };
-  }, [envelope, kind, onSettled, part, reduced]);
+    visibilityGate.open();
+    return () => {
+      if (animation.current) visibilityGate.close();
+      restore();
+      animation.current = null;
+    };
+  }, [envelope, kind, onSettled, part, reduced, visibilityGate]);
 
   useFrame((_, delta) => {
     const current = animation.current;

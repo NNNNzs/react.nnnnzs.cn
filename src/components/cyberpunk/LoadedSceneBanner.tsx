@@ -1828,7 +1828,7 @@ function Scene({
       </Suspense>
       {pilot?.parts.filter(part => !settledParts.has(part.scene)).map(part => {
         if (part.id === 'floor' || part.id === 'walls') return (
-          <RoomStructureUnfold key={part.scene.uuid} kind={part.id} part={part.scene}
+          <RoomStructureUnfold key={part.scene.uuid} kind={part.id} part={part.scene} visibilityGate={part.visibilityGate}
             envelope={part.id === 'walls' ? envelope : floorUnderlay} canStart={part.id === 'floor' || Boolean(floorSettled)}
             reduced={reducedMotion} onExtent={onStructureExtent} onSettled={onPartAssembled} />
         );
