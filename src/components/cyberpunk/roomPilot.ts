@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { HomepageSceneVariant } from './theme';
 import { assembleInOrder } from './roomAssemblyQueue';
+import { stageRoomPart, type RoomPartVisibilityGate } from './roomPartVisibility';
 import assembly from '../../../public/models/room-pilot/v1/assembly/manifest.json';
 import manifest from '../../../public/models/room-pilot/v1/manifest.json';
 
@@ -18,6 +19,7 @@ type Lighting = {
 export interface AssemblyPart {
   id: string;
   scene: THREE.Group;
+  visibilityGate: RoomPartVisibilityGate;
   bounds: { center: [number, number, number]; minY: number; width: number; depth: number; height: number };
 }
 type Model = { scene: THREE.Group; receivers: THREE.MeshStandardMaterial[]; fixture: THREE.MeshStandardMaterial | null };
@@ -279,10 +281,10 @@ function createPilotLoader(publish: (snapshot: RoomPilot) => void) {
       const center = box.getCenter(new THREE.Vector3());
       const bounds = { center: center.toArray() as [number, number, number], minY: box.min.y,
         width: Math.max(.15, size.x), depth: Math.max(.15, size.z), height: Math.max(.03, size.y) };
-      scene.add(part.scene);
+      const visibilityGate = stageRoomPart(scene, part.scene);
       receivers.push(...part.receivers);
       fixture = part.fixture ?? fixture;
-      parts.push({ id: spec.id, scene: part.scene, bounds });
+      parts.push({ id: spec.id, scene: part.scene, visibilityGate, bounds });
       failed.delete(spec.id);
       emit();
     }, (spec, reason) => {

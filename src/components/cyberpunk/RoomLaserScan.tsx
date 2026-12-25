@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { sampleRoomLaser } from './roomEntranceMotion';
+import { hideRoomPartTargets } from './roomPartVisibility';
 import type { AssemblyPart } from './roomPilot';
 
 const LASER_VERTEX = /* glsl */ `
@@ -126,8 +127,7 @@ type ObjectClipState = {
 
 function createObjectClipState(target: LaserTarget): ObjectClipState {
   const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), sampleRoomLaser(0, target.minY, target.maxY).y);
-  const visibility = target.objects.map(object => ({ object, visible: object.visible }));
-  target.objects.forEach(object => { object.visible = false; });
+  const showObjects = hideRoomPartTargets(target.objects);
 
   const clonedBySource = new Map<THREE.Material, THREE.Material>();
   const clonedSet = new Set<THREE.Material>();
@@ -176,10 +176,6 @@ function createObjectClipState(target: LaserTarget): ObjectClipState {
         }
       });
     }
-  }
-
-  function showObjects() {
-    for (const { object, visible } of visibility) object.visible = visible;
   }
 
   function restore() {
@@ -270,6 +266,8 @@ export default function RoomLaserScan({ part, night, reduced, canStart, getElaps
   useLayoutEffect(() => {
     settledRef.current = false;
     if (reduced) {
+      part.visibilityGate.open();
+      settledRef.current = true;
       onObjectSettled?.(targets.flatMap(target => target.objectNames));
       onSettled(part.scene);
       return;
@@ -279,7 +277,10 @@ export default function RoomLaserScan({ part, night, reduced, canStart, getElaps
     sweepRefs.current.forEach((mesh) => {
       if (mesh) mesh.visible = false;
     });
+    // 所有目标均已隐藏后再打开外层容器，逐件扫描决定何时真正可见。
+    part.visibilityGate.open();
     return () => {
+      if (!settledRef.current) part.visibilityGate.close();
       states.forEach(item => item.restore());
       statesRef.current = null;
     };
