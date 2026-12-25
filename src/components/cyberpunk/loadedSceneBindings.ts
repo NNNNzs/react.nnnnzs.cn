@@ -216,6 +216,7 @@ export function createSceneContentTextures(
 export function bindTexturesToScene(
   scene: THREE.Object3D,
   textures: Record<string, THREE.CanvasTexture>,
+  variant: HomepageSceneVariant = 'night',
 ): () => void {
   const restorers: Array<() => void> = [];
   const staticScreenDecorations: THREE.Object3D[] = [];
@@ -234,8 +235,16 @@ export function bindTexturesToScene(
     const bounds = object.geometry.boundingBox;
     if (!bounds) return;
     const size = bounds.getSize(new THREE.Vector3());
+    const isWorkstationMonitor = name.startsWith('monitor_');
+    const screenTint = variant === 'night'
+      ? isWorkstationMonitor
+        ? new THREE.Color(1.34, 1.42, 1.5)
+        : new THREE.Color(1.12, 1.16, 1.2)
+      : isWorkstationMonitor
+        ? new THREE.Color(0.92, 0.95, 0.98)
+        : new THREE.Color(1, 1, 1);
     const material = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
+      color: screenTint,
       map: texture,
       toneMapped: false,
       side: THREE.DoubleSide,

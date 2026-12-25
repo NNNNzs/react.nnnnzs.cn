@@ -57,39 +57,39 @@ const REQUIRED_CONTENT_NODES = [
 ] as const;
 
 const DAY_MATERIAL_COLORS: Record<string, string> = {
-  M_Wall_Matte: '#d9dde2',
-  M_Wall_Panel: '#cbd1d9',
-  M_Floor_DarkMetal: '#8b6845',
-  M_Floor_Groove: '#6e5139',
-  M_Floor_Inlay: '#a47a50',
-  M_GraphiteMetal: '#3d424b',
-  M_BlackMetal: '#181b22',
+  M_Wall_Matte: '#d4dbe4',
+  M_Wall_Panel: '#c4ccd6',
+  M_Floor_DarkMetal: '#876340',
+  M_Floor_Groove: '#614630',
+  M_Floor_Inlay: '#a67b4f',
+  M_GraphiteMetal: '#373d47',
+  M_BlackMetal: '#151820',
   M_DarkWood: '#c89b6a',
-  M_Fabric_Charcoal: '#b9ad9d',
-  M_Fabric_Secondary: '#d8cdbc',
-  M_Bedding_Navy: '#d9c7b4',
-  M_Bedding_Light: '#f5ede0',
-  M_Ceramic: '#e3e0d8',
-  M_Plant_Green: '#4f7657',
-  M_Plant_Dark: '#335640',
+  M_Fabric_Charcoal: '#a89c8d',
+  M_Fabric_Secondary: '#d4c8b6',
+  M_Bedding_Navy: '#cfbda8',
+  M_Bedding_Light: '#f6efe3',
+  M_Ceramic: '#e6e2da',
+  M_Plant_Green: '#4b7454',
+  M_Plant_Dark: '#2e513b',
 };
 
 const NIGHT_MATERIAL_COLORS: Record<string, string> = {
-  M_Wall_Matte: '#171d29',
-  M_Wall_Panel: '#202938',
-  M_Floor_DarkMetal: '#1b2734',
-  M_Floor_Groove: '#0d141d',
-  M_Floor_Inlay: '#33485b',
-  M_GraphiteMetal: '#303b49',
-  M_BlackMetal: '#151d28',
-  M_DarkWood: '#493238',
-  M_Fabric_Charcoal: '#38404e',
-  M_Fabric_Secondary: '#4a5262',
-  M_Bedding_Navy: '#303c5d',
-  M_Bedding_Light: '#a6a3b2',
-  M_Ceramic: '#8e91a0',
-  M_Plant_Green: '#245d42',
-  M_Plant_Dark: '#143e31',
+  M_Wall_Matte: '#18202e',
+  M_Wall_Panel: '#222c3d',
+  M_Floor_DarkMetal: '#1c2836',
+  M_Floor_Groove: '#0b1119',
+  M_Floor_Inlay: '#354b5f',
+  M_GraphiteMetal: '#3a4758',
+  M_BlackMetal: '#141b26',
+  M_DarkWood: '#5c4248',
+  M_Fabric_Charcoal: '#465164',
+  M_Fabric_Secondary: '#5a667a',
+  M_Bedding_Navy: '#374569',
+  M_Bedding_Light: '#b0adc0',
+  M_Ceramic: '#969aa8',
+  M_Plant_Green: '#286447',
+  M_Plant_Dark: '#174436',
 };
 
 function applySceneVariantMaterials(
@@ -575,14 +575,15 @@ function SceneModel({
   }, [scene, revision]);
 
   const bakedAmbientScale = sunLab?.bakedAmbientScale ?? 1;
+  const dayShadowActive = variant === 'day';
 
   useEffect(() => {
     scene.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      object.castShadow = realtimeSunActive && !object.name.startsWith('article_terminal_ui_');
+      object.castShadow = dayShadowActive && !object.name.startsWith('article_terminal_ui_');
       object.receiveShadow = true;
     });
-  }, [scene, revision, realtimeSunActive]);
+  }, [scene, revision, dayShadowActive]);
 
   useLayoutEffect(() => {
     const lightmapMatched = pilot.variant === variant;
@@ -594,7 +595,12 @@ function SceneModel({
         }
       : realtimeSunActive
         ? { directDiffuseMix: 1, bakedScale: bakedAmbientScale, themeVariant: variant }
-        : { themeVariant: variant };
+        : {
+            // 夜间压低原 lightScale=20 造成的西北墙/地板发白感，拉平与东墙的明暗过渡；日间保留充足烘焙漫反射
+            directDiffuseMix: variant === 'night' ? 0.62 : 0.48,
+            bakedScale: variant === 'night' ? 0.46 : 0.82,
+            themeVariant: variant,
+          };
     return applySceneVariantMaterials(scene, variant, pilot, overrides);
   }, [scene, variant, pilot, realtimeSunActive, bakedAmbientScale]);
 
@@ -623,8 +629,8 @@ function SceneModel({
   }, [deployRecords, scene, revision, variant]);
 
   useLayoutEffect(() => {
-    return bindTexturesToScene(scene, textures);
-  }, [scene, revision, textures]);
+    return bindTexturesToScene(scene, textures, variant);
+  }, [scene, revision, textures, variant]);
   useEffect(() => () => {
     Object.values(textures).forEach(texture => texture.dispose());
   }, [textures]);
@@ -802,15 +808,24 @@ function SceneModel({
         <Html
           position={[activeBookPosition.x - (compactCards ? 0 : 0.24), activeBookPosition.y, activeBookPosition.z]}
           center
-          distanceFactor={6}
           zIndexRange={[40, 20]}
           wrapperClass="pointer-events-none"
           style={{ pointerEvents: 'none' }}
         >
           <div
             data-collection-book-card
-            className={`${isBookPinned ? 'pointer-events-auto' : 'pointer-events-none'} flex w-64 gap-2.5 overflow-hidden rounded border bg-[#050611]/95 p-2.5 text-xs leading-relaxed text-cyan-100 shadow-[0_0_30px_rgba(0,240,255,0.22)] backdrop-blur`}
-            style={{ borderColor: activeVisual?.accentColor ? `${activeVisual.accentColor}88` : 'rgba(103, 232, 249, 0.4)' }}
+            className={`${isBookPinned ? 'pointer-events-auto' : 'pointer-events-none'} flex w-64 gap-2.5 overflow-hidden rounded-md border p-2.5 text-xs leading-relaxed backdrop-blur-md ${
+              variant === 'day'
+                ? 'bg-white/94 text-slate-800 shadow-[0_14px_34px_rgba(15,23,42,0.16)]'
+                : 'bg-[#050611]/95 text-cyan-100 shadow-[0_12px_32px_rgba(0,0,0,0.52),0_0_24px_rgba(0,240,255,0.2)]'
+            }`}
+            style={{
+              borderColor: activeVisual?.accentColor
+                ? `${activeVisual.accentColor}${variant === 'day' ? '66' : '88'}`
+                : variant === 'day'
+                  ? 'rgba(14, 165, 233, 0.35)'
+                  : 'rgba(103, 232, 249, 0.4)',
+            }}
           >
             {activeVisual?.coverVideoUrl ? (
               <video
@@ -820,43 +835,47 @@ function SceneModel({
                 loop
                 muted
                 playsInline
-                className="h-24 w-16 shrink-0 rounded border border-white/10 object-cover"
+                className={`h-24 w-16 shrink-0 rounded border object-cover ${variant === 'day' ? 'border-slate-900/10' : 'border-white/10'}`}
               />
             ) : activeVisual?.coverImageUrl ? (
               <img
                 src={activeVisual.coverImageUrl}
                 alt={activeCollection.title}
-                className="h-24 w-16 shrink-0 rounded border border-white/10 object-cover"
+                className={`h-24 w-16 shrink-0 rounded border object-cover ${variant === 'day' ? 'border-slate-900/10' : 'border-white/10'}`}
               />
             ) : null}
             <div className="flex min-w-0 flex-1 flex-col justify-between">
               <div>
                 <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-wider">
-                  <span className="truncate text-cyan-300/85">
+                  <span className={`truncate ${variant === 'day' ? 'text-sky-700/85' : 'text-cyan-300/85'}`}>
                     {SHELF_LABELS[activePlacedBook.shelfIndex]} · 第 {activePlacedBook.articleIndex + 1} 篇
                   </span>
-                  <span className={`shrink-0 rounded px-1 ${isBookPinned ? 'bg-cyan-400/20 text-cyan-200' : 'bg-white/10 text-cyan-200/70'}`}>
+                  <span className={`shrink-0 rounded px-1 ${
+                    isBookPinned
+                      ? variant === 'day' ? 'bg-sky-500/18 text-sky-800' : 'bg-cyan-400/20 text-cyan-200'
+                      : variant === 'day' ? 'bg-slate-900/8 text-slate-600' : 'bg-white/10 text-cyan-200/70'
+                  }`}>
                     {isBookPinned ? 'PINNED' : 'PREVIEW'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: activeVisual?.accentColor || '#22d3ee' }}
+                    style={{ backgroundColor: activeVisual?.accentColor || (variant === 'day' ? '#0284c7' : '#22d3ee') }}
                   />
-                  <span className="truncate font-semibold text-cyan-50">{activeCollection.title}</span>
+                  <span className={`truncate font-semibold ${variant === 'day' ? 'text-slate-900' : 'text-cyan-50'}`}>{activeCollection.title}</span>
                 </div>
-                <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-cyan-100/85">
+                <div className={`mt-1 line-clamp-2 text-[11px] leading-snug ${variant === 'day' ? 'text-slate-700' : 'text-cyan-100/85'}`}>
                   《{activeArticle.title}》
                 </div>
               </div>
               {isBookPinned ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[11px]">
-                  <a className="font-medium text-cyan-200 underline underline-offset-4 hover:text-white" href={activeArticle.path}>阅读文章 →</a>
-                  <a className="text-cyan-100/75 underline underline-offset-4 hover:text-white" href={`/collections/${activeCollection.slug}`}>进入合集</a>
+                  <a className={`font-medium underline underline-offset-4 ${variant === 'day' ? 'text-sky-700 hover:text-sky-950' : 'text-cyan-200 hover:text-white'}`} href={activeArticle.path}>阅读文章 →</a>
+                  <a className={`underline underline-offset-4 ${variant === 'day' ? 'text-slate-600 hover:text-slate-900' : 'text-cyan-100/75 hover:text-white'}`} href={`/collections/${activeCollection.slug}`}>进入合集</a>
                 </div>
               ) : (
-                <div className="mt-1 font-mono text-[10px] text-cyan-200/45">点击锁定并阅读</div>
+                <div className={`mt-1 font-mono text-[10px] ${variant === 'day' ? 'text-slate-500' : 'text-cyan-200/45'}`}>点击锁定并阅读</div>
               )}
             </div>
           </div>
@@ -866,21 +885,39 @@ function SceneModel({
         <Html
           position={[activeServerPosition.x - (compactCards ? 0 : 0.45), activeServerPosition.y + 0.3, activeServerPosition.z]}
           center
-          distanceFactor={6}
           zIndexRange={[40, 20]}
           wrapperClass="pointer-events-none"
           style={{ pointerEvents: 'none' }}
         >
-          <div data-server-unit-card className="pointer-events-none whitespace-nowrap rounded border border-cyan-300/40 bg-[#050611]/94 px-3 py-2 font-mono text-[10px] leading-relaxed text-cyan-100 shadow-[0_0_28px_rgba(0,240,255,0.22)] backdrop-blur">
+          <div
+            data-server-unit-card
+            className={`pointer-events-none whitespace-nowrap rounded-md border px-3 py-2 font-mono text-[10px] leading-relaxed backdrop-blur-md ${
+              variant === 'day'
+                ? 'border-slate-900/15 bg-white/94 text-slate-800 shadow-[0_12px_30px_rgba(15,23,42,0.14)]'
+                : 'border-cyan-300/40 bg-[#050611]/94 text-cyan-100 shadow-[0_10px_28px_rgba(0,0,0,0.5),0_0_24px_rgba(0,240,255,0.2)]'
+            }`}
+          >
             <div className="flex items-center justify-between gap-3">
-              <span className="font-semibold text-cyan-50">NODE {String(activeServerIndex + 1).padStart(2, '0')}</span>
-              <span className={`rounded px-1 py-0.2 text-[9px] uppercase tracking-wider ${isServerPinned ? 'bg-cyan-400/20 text-cyan-200' : 'bg-white/10 text-cyan-200/70'}`}>
+              <span className={`font-semibold ${variant === 'day' ? 'text-slate-900' : 'text-cyan-50'}`}>NODE {String(activeServerIndex + 1).padStart(2, '0')}</span>
+              <span className={`rounded px-1 py-0.2 text-[9px] uppercase tracking-wider ${
+                isServerPinned
+                  ? variant === 'day' ? 'bg-sky-500/18 text-sky-800' : 'bg-cyan-400/20 text-cyan-200'
+                  : variant === 'day' ? 'bg-slate-900/8 text-slate-600' : 'bg-white/10 text-cyan-200/70'
+              }`}>
                 {isServerPinned ? 'PINNED' : 'PREVIEW'}
               </span>
             </div>
-            <div className={activeDeploy?.status === 'failure' ? 'text-pink-400' : activeDeploy?.status === 'deploying' ? 'text-amber-300' : 'text-cyan-300'}>{activeDeploy?.status.toUpperCase() ?? 'STANDBY'}</div>
-            <div className="max-w-52 truncate text-cyan-200/65">{activeDeploy?.message ?? '暂无部署记录'}</div>
-            {activeDeploy ? <div className="text-cyan-200/40">{activeDeploy.commit} · {activeDeploy.version}</div> : null}
+            <div className={
+              activeDeploy?.status === 'failure'
+                ? variant === 'day' ? 'text-rose-600 font-semibold' : 'text-pink-400'
+                : activeDeploy?.status === 'deploying'
+                  ? variant === 'day' ? 'text-amber-600 font-semibold' : 'text-amber-300'
+                  : variant === 'day' ? 'text-sky-700 font-semibold' : 'text-cyan-300'
+            }>
+              {activeDeploy?.status.toUpperCase() ?? 'STANDBY'}
+            </div>
+            <div className={`max-w-52 truncate ${variant === 'day' ? 'text-slate-600' : 'text-cyan-200/65'}`}>{activeDeploy?.message ?? '暂无部署记录'}</div>
+            {activeDeploy ? <div className={variant === 'day' ? 'text-slate-400' : 'text-cyan-200/40'}>{activeDeploy.commit} · {activeDeploy.version}</div> : null}
           </div>
         </Html>
       ) : null}
@@ -1174,16 +1211,40 @@ function CameraBounds({ enabled }: { enabled: boolean }) {
   return null;
 }
 
-function SceneHotspots({ presets, onSelect }: { presets: Record<FocusKey, FocusPreset>; onSelect: (key: FocusKey) => void }) {
+function SceneHotspots({
+  variant,
+  presets,
+  onSelect,
+}: {
+  variant: HomepageSceneVariant;
+  presets: Record<FocusKey, FocusPreset>;
+  onSelect: (key: FocusKey) => void;
+}) {
+  const isDay = variant === 'day';
+  const buttonClass = isDay
+    ? 'border-slate-900/15 bg-white/88 text-slate-800 shadow-[0_6px_18px_rgba(15,23,42,0.12)] hover:border-sky-500/55 hover:bg-white hover:text-sky-950'
+    : 'border-cyan-300/50 bg-[#050611]/80 text-cyan-50/92 shadow-[0_6px_18px_rgba(0,0,0,0.45),0_0_16px_rgba(34,211,238,0.18)] hover:border-cyan-200 hover:bg-[#081326]/92';
+  const dotClass = isDay
+    ? 'bg-sky-500 shadow-[0_0_8px_rgba(14,165,233,0.45)]'
+    : 'bg-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.9)]';
+
   return (
     <>
       {FOCUS_KEYS.map((key) => {
         const preset = presets[key];
         if (!preset) return null;
         return (
-          <Html key={key} position={preset.marker} center distanceFactor={7} zIndexRange={[30, 10]}>
-            <button data-room-hotspot={key} type="button" onClick={(event) => { event.stopPropagation(); onSelect(key); }} className="flex cursor-pointer items-center gap-2 whitespace-nowrap border border-cyan-200/55 bg-[#050611]/72 px-3 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-cyan-50/90 shadow-[0_0_24px_rgba(34,211,238,0.22)] backdrop-blur transition hover:border-cyan-100 hover:bg-cyan-200/16">
-              <span className="h-2.5 w-2.5 rounded-full bg-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.95)]" />
+          <Html key={key} position={preset.marker} center zIndexRange={[30, 10]}>
+            <button
+              data-room-hotspot={key}
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelect(key);
+              }}
+              className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] backdrop-blur-md transition ${buttonClass}`}
+            >
+              <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
               {preset.label}
             </button>
           </Html>
@@ -1193,16 +1254,166 @@ function SceneHotspots({ presets, onSelect }: { presets: Record<FocusKey, FocusP
   );
 }
 
-function RoomEnvelope({
+function createSoftContactTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const cx = size / 2;
+    const cy = size / 2;
+    const grad = ctx.createRadialGradient(cx, cy, size * 0.08, cx, cy, size * 0.5);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.92)');
+    grad.addColorStop(0.42, 'rgba(0, 0, 0, 0.62)');
+    grad.addColorStop(0.75, 'rgba(0, 0, 0, 0.22)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createEdgeAoTexture(): THREE.CanvasTexture {
+  const width = 32;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+    grad.addColorStop(0.35, 'rgba(0, 0, 0, 0.34)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 零额外渲染通道的家具底部接触阴影（Contact Shadows）与墙地交界 AO：
+ * 消除家具浮空感与墙角发平问题，按已就绪分片渐进挂载且完全忽略射线拾取。
+ */
+function RoomContactShadows({
   variant,
-  realtimeSunActive,
+  partIds,
 }: {
   variant: HomepageSceneVariant;
-  realtimeSunActive: boolean;
+  partIds: ReadonlySet<string>;
 }) {
-  const wallColor = variant === 'day' ? '#f1f5f9' : '#171d29';
-  const ceilingColor = variant === 'day' ? '#e8eef5' : '#111622';
-  const castShadows = realtimeSunActive;
+  const contactTex = useMemo(() => createSoftContactTexture(), []);
+  const edgeTex = useMemo(() => createEdgeAoTexture(), []);
+
+  useEffect(() => () => {
+    contactTex.dispose();
+    edgeTex.dispose();
+  }, [contactTex, edgeTex]);
+
+  const isDay = variant === 'day';
+  const shadowColor = isDay ? '#221a13' : '#02040a';
+  const padOpacity = isDay ? 0.44 : 0.62;
+  const edgeOpacity = isDay ? 0.24 : 0.44;
+
+  const pads = useMemo(() => {
+    const list: Array<{ key: string; pos: [number, number, number]; size: [number, number]; opacity?: number }> = [];
+    if (partIds.has('desk')) {
+      list.push(
+        { key: 'desk-left', pos: [-3.22, 0.004, -2.1], size: [0.76, 0.96] },
+        { key: 'desk-right', pos: [-1.1, 0.004, -2.1], size: [0.76, 0.96] },
+        { key: 'desk-span', pos: [-2.16, 0.003, -2.08], size: [2.85, 1.05], opacity: padOpacity * 0.48 },
+        { key: 'desk-chair', pos: [-2.16, 0.004, -1.32], size: [0.88, 0.88], opacity: padOpacity * 0.78 },
+      );
+    }
+    if (partIds.has('server')) {
+      list.push({ key: 'server-rack', pos: [-0.42, 0.004, -2.04], size: [0.86, 0.78] });
+    }
+    if (partIds.has('library')) {
+      list.push({ key: 'bookshelf', pos: [3.26, 0.004, -2.05], size: [0.72, 2.52] });
+    }
+    if (partIds.has('living')) {
+      // 地毯顶面高度约 0.0475m：茶几与文章终端接触阴影贴合在地毯表面上方，地毯自身投影在地板面
+      list.push(
+        { key: 'rug-edge', pos: [-0.25, 0.003, 1.05], size: [3.04, 2.22], opacity: padOpacity * 0.42 },
+        { key: 'terminal-base', pos: [-0.28, 0.049, 0.25], size: [0.88, 0.84] },
+        { key: 'coffee-table', pos: [-0.28, 0.049, 1.18], size: [1.56, 0.96], opacity: padOpacity * 0.88 },
+        { key: 'sofa-floor', pos: [-0.48, 0.005, 2.38], size: [2.46, 0.98] },
+        { key: 'sofa-rug-front', pos: [-0.48, 0.049, 1.94], size: [2.32, 0.34], opacity: padOpacity * 0.65 },
+      );
+    }
+    if (partIds.has('sleep')) {
+      list.push(
+        { key: 'bed-main', pos: [2.5, 0.004, 0.66], size: [2.18, 1.58] },
+        { key: 'nightstand', pos: [3.05, 0.004, -0.12], size: [0.68, 0.68] },
+        { key: 'wardrobe', pos: [3.28, 0.004, 2.08], size: [0.82, 1.46] },
+      );
+    }
+    return list;
+  }, [padOpacity, partIds]);
+
+  return (
+    <group name="room-contact-ao">
+      {pads.map((pad) => (
+        <mesh
+          key={pad.key}
+          raycast={NOOP_RAYCAST}
+          position={pad.pos}
+          rotation={[-Math.PI / 2, 0, 0]}
+          renderOrder={1}
+        >
+          <planeGeometry args={pad.size} />
+          <meshBasicMaterial
+            map={contactTex}
+            color={shadowColor}
+            transparent
+            opacity={pad.opacity ?? padOpacity}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-1}
+          />
+        </mesh>
+      ))}
+      {partIds.has('walls') && partIds.has('floor') ? (
+        <>
+          {/* 四周踢脚线与地板交界 AO */}
+          <mesh raycast={NOOP_RAYCAST} position={[0, 0.003, -3.32]} rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[7.1, 0.52]} />
+            <meshBasicMaterial map={edgeTex} color={shadowColor} transparent opacity={edgeOpacity} depthWrite={false} />
+          </mesh>
+          <mesh raycast={NOOP_RAYCAST} position={[0, 0.003, 3.34]} rotation={[-Math.PI / 2, 0, Math.PI]}>
+            <planeGeometry args={[7.1, 0.52]} />
+            <meshBasicMaterial map={edgeTex} color={shadowColor} transparent opacity={edgeOpacity} depthWrite={false} />
+          </mesh>
+          <mesh raycast={NOOP_RAYCAST} position={[-3.32, 0.003, 0]} rotation={[-Math.PI / 2, 0, Math.PI / 2]}>
+            <planeGeometry args={[7.2, 0.52]} />
+            <meshBasicMaterial map={edgeTex} color={shadowColor} transparent opacity={edgeOpacity} depthWrite={false} />
+          </mesh>
+          <mesh raycast={NOOP_RAYCAST} position={[3.3, 0.003, 0]} rotation={[-Math.PI / 2, 0, -Math.PI / 2]}>
+            <planeGeometry args={[7.2, 0.52]} />
+            <meshBasicMaterial map={edgeTex} color={shadowColor} transparent opacity={edgeOpacity} depthWrite={false} />
+          </mesh>
+        </>
+      ) : null}
+    </group>
+  );
+}
+
+function RoomEnvelope({
+  variant,
+}: {
+  variant: HomepageSceneVariant;
+}) {
+  const wallColor = variant === 'day' ? '#e3e9f0' : '#232e42';
+  const ceilingColor = variant === 'day' ? '#dae2ec' : '#161e2e';
+  const castShadows = variant === 'day';
   const westBaseboardRef = useRef<THREE.Mesh>(null);
   const southBaseboardRef = useRef<THREE.Mesh>(null);
 
@@ -1244,7 +1455,7 @@ function RoomEnvelope({
         <meshStandardMaterial color={ceilingColor} roughness={0.92} />
       </mesh>
 
-      {/* 实时日光启用时，使用完全隐形的厚实体遮光壳写入 Shadow Map（colorWrite=false 不参与画面绘制，无外伸穿帮与光栅叠加） */}
+      {/* 日间阴影启用时，使用完全隐形的厚实体遮光壳写入 Shadow Map（colorWrite=false 不参与画面绘制，无外伸穿帮与光栅叠加） */}
       {castShadows ? (
         <>
           <mesh position={[-3.74, 2.425, 0]} castShadow>
@@ -1263,7 +1474,7 @@ function RoomEnvelope({
             <boxGeometry args={[8.0, 0.32, 8.0]} />
             <meshBasicMaterial colorWrite={false} depthWrite={false} shadowSide={THREE.DoubleSide} />
           </mesh>
-          <mesh position={[0, -0.15, 0]} castShadow>
+          <mesh position={[0, -0.17, 0]} castShadow>
             <boxGeometry args={[8.0, 0.32, 8.0]} />
             <meshBasicMaterial colorWrite={false} depthWrite={false} shadowSide={THREE.DoubleSide} />
           </mesh>
@@ -1288,10 +1499,17 @@ function SunLabLights({ config }: { config: SunLabConfig }) {
     <>
       <object3D ref={targetRef} position={[0, 1.1, 0]} />
       <hemisphereLight
-        color={solar.aboveHorizon ? '#c8e0ff' : '#31446b'}
-        groundColor="#3d332c"
-        intensity={solar.aboveHorizon ? 0.32 : 0.12}
+        color={solar.aboveHorizon ? '#bcdbff' : '#31446b'}
+        groundColor="#5a432f"
+        intensity={solar.aboveHorizon ? 0.5 : 0.14}
       />
+      {/* 北窗冷天光环境漫射 + 室内木地板暖色二次反弹，强化日光斜射区的冷暖体块对比 */}
+      {solar.aboveHorizon ? (
+        <>
+          <directionalLight position={[-1.4, 3.7, -4.4]} color="#b8dcff" intensity={0.62} />
+          <pointLight position={[0.45, 1.55, 1.05]} color="#ffe0ba" intensity={0.48} distance={9} decay={1.7} />
+        </>
+      ) : null}
       <directionalLight
         ref={lightRef}
         position={solar.position}
@@ -1315,7 +1533,7 @@ function SunLabLights({ config }: { config: SunLabConfig }) {
 function configureRenderer(renderer: THREE.WebGLRenderer, variant: HomepageSceneVariant) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = variant === 'night' ? 1.62 : 1.05;
+  renderer.toneMappingExposure = variant === 'night' ? 1.52 : 1.04;
 }
 
 function RendererTuning({ variant }: { variant: HomepageSceneVariant }) {
@@ -1333,11 +1551,20 @@ function LoadedSceneFillLights({ variant }: { variant: HomepageSceneVariant }) {
 
   return (
     <>
-      <ambientLight color="#8aa8c6" intensity={0.52} />
-      <hemisphereLight color="#a8d8ff" groundColor="#29213d" intensity={1.38} />
-      <directionalLight position={[-4.5, 6.2, 3.8]} color="#b6dbff" intensity={1.42} />
-      <pointLight position={[-1.8, 2.4, 1.8]} color="#6fd1f4" intensity={2.35} distance={10} decay={1.55} />
-      <pointLight position={[2.5, 2.1, 1.1]} color="#f092c7" intensity={1.2} distance={8.5} decay={1.65} />
+      {/* 均衡全局底光与双侧墙面柔和漫射过渡，消除西北烘焙墙与东侧动态墙之间的明暗断层 */}
+      <ambientLight color="#86a6c8" intensity={0.48} />
+      <hemisphereLight color="#9fd2ff" groundColor="#28223d" intensity={1.22} />
+      <directionalLight position={[-1.4, 4.4, -2.6]} color="#88bfe8" intensity={0.95} />
+      <directionalLight position={[1.6, 3.6, 3.2]} color="#6080b0" intensity={0.56} />
+      {/* 东北至东墙中段柔光衔接：柔化北墙与东墙转角，避免左侧过亮、右侧骤黑 */}
+      <pointLight position={[1.55, 2.85, -0.95]} color="#7ab4e6" intensity={1.65} distance={7.6} decay={1.45} />
+      {/* 工作区三联屏深夜终端冷光投射：照亮桌面、机械键盘、手办与座椅前缘 */}
+      <pointLight position={[-2.16, 1.3, -1.74]} color="#2ee6ff" intensity={3.35} distance={4.6} decay={1.55} />
+      <pointLight position={[-2.16, 0.88, -1.92]} color="#7dd3fc" intensity={1.45} distance={2.6} decay={1.75} />
+      {/* 中景与右下角（茶几 / 沙发 / 床尾 / 衣柜）轮廓光（Rim Light），勾勒立体轮廓告别死黑 */}
+      <pointLight position={[-0.32, 1.32, 1.82]} color="#5eead4" intensity={1.55} distance={5.4} decay={1.55} />
+      <pointLight position={[2.95, 2.28, 2.82]} color="#7dd3fc" intensity={2.05} distance={7.2} decay={1.45} />
+      <pointLight position={[2.35, 1.72, 0.85]} color="#f08ac2" intensity={1.15} distance={6.4} decay={1.6} />
     </>
   );
 }
@@ -1403,6 +1630,10 @@ function Scene({
 }) {
   const night = variant === 'night';
   const preset = HOMEPAGE_THEME_PRESETS[variant];
+  const loadedPartIds = useMemo(
+    () => new Set(pilot?.parts.map((part) => part.id) ?? []),
+    [pilot?.parts],
+  );
   // MOSS 放到最后加载：等全部房间分片和烘焙光照都就绪后再触发请求
   const roomFullyLoaded = Boolean(
     pilot && pilot.total > 0 && pilot.parts.length >= pilot.total && !pilot.loading,
@@ -1441,10 +1672,19 @@ function Scene({
           <LoadedSceneFillLights variant={variant} />
         </>
       )}
-      {pilot?.parts.some(p => p.id === 'walls') ? (
-        <RoomEnvelope variant={variant} realtimeSunActive={realtimeSunActive} />
+      {loadedPartIds.has('walls') ? (
+        <RoomEnvelope variant={variant} />
       ) : null}
-      <MossCameraRig variant={variant} reducedMotion={reducedMotion} enabled={heroVisible} readyToLoad={roomFullyLoaded} />
+      {loadedPartIds.has('floor') ? (
+        <RoomContactShadows variant={variant} partIds={loadedPartIds} />
+      ) : null}
+      <MossCameraRig
+        variant={variant}
+        reducedMotion={reducedMotion}
+        enabled={heroVisible}
+        readyToLoad={roomFullyLoaded}
+        highDetail={activeFocus === 'desk' || interactive}
+      />
       <Suspense fallback={<LoadingModel variant={variant} />}>
         {pilot === undefined ? (
           <LoadingModel variant={variant} />
@@ -1455,12 +1695,12 @@ function Scene({
       {pilot?.parts.map(part => <RoomTransferPortal key={part.id} part={part} night={night} reduced={reducedMotion} />)}
       {activeFocus === 'default' && !interactive ? <CameraRig reducedMotion={reducedMotion} /> : null}
       {activeFocus !== 'default' && !interactive ? <CameraFlight focus={focusPresets[activeFocus]} /> : null}
-      {activeFocus === 'default' && !interactive && !compactHotspots ? <SceneHotspots presets={focusPresets} onSelect={onFocusSelect} /> : null}
+      {activeFocus === 'default' && !interactive && !compactHotspots ? <SceneHotspots variant={variant} presets={focusPresets} onSelect={onFocusSelect} /> : null}
       <CursorSteeredCameraControls enabled={interactive} onActivate={onFreeExplore} onRightDragMark={onRightDragMark} />
       <CameraBounds enabled={interactive} />
-      <RendererStatsLogger onFpsUpdate={onFpsUpdate} />
+      {onFpsUpdate ? <RendererStatsLogger onFpsUpdate={onFpsUpdate} /> : null}
       {night && !reducedMotion ? <OutdoorRain enabled={heroVisible} /> : null}
-      <EffectComposer multisampling={8}>
+      <EffectComposer multisampling={4}>
         <Bloom intensity={preset.postProcessing.bloomIntensity} luminanceThreshold={preset.postProcessing.bloomThreshold} luminanceSmoothing={preset.postProcessing.bloomSmoothing} mipmapBlur />
         <Vignette darkness={preset.postProcessing.vignetteDarkness} offset={0.1} />
       </EffectComposer>
@@ -1516,22 +1756,22 @@ function HeroInterfaceOverlay({
         <div className="absolute inset-0 transition-transform duration-700 ease-in-out" style={{ transform: isDefaultMode ? 'none' : 'translateX(-100%)' }}>
           <div className="cyberpunk-hero-atmosphere" />
           {!isDay ? <div className="cyberpunk-scanline" /> : null}
-          <div className={`absolute left-4 right-4 top-16 max-w-5xl transition-all duration-700 sm:top-[12vh] md:left-10 md:top-[14vh] lg:left-16 translate-y-0 opacity-100`}>
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65 md:mb-4">
-              <span className="cyberpunk-kicker">{isDay ? 'NEON NOMAD / DAYLIGHT NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
-              <span className="h-px w-10 bg-sky-500/40 dark:bg-cyan-300/40" />
+          <div className="absolute left-4 right-4 top-14 max-w-[27.5rem] translate-y-0 opacity-100 transition-all duration-700 sm:top-[8.5vh] md:left-10 md:max-w-[29rem] lg:left-14">
+            <div className="mb-2.5 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.28em] text-slate-700/75 dark:text-cyan-100/70">
+              <span className="cyberpunk-kicker">{isDay ? 'DAYLIGHT STUDIO / TECH NOTES' : 'NEON NOMAD / NIGHT ZONES'}</span>
+              <span className="h-px w-8 bg-slate-400/50 dark:bg-cyan-300/40" />
               <span>{isDay ? 'SUNLIT SESSION' : '2147 RAIN SESSION'}</span>
             </div>
             <h1 className="cyberpunk-hero-title">
               <span className="block">{homepageSeoCopy.siteName}</span>
-              <span className="mt-3 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:mt-4 md:text-xl">
+              <span className="mt-2.5 block max-w-md font-sans text-base font-semibold leading-6 tracking-normal text-slate-800/90 dark:text-cyan-100/85 md:text-lg md:leading-7">
                 {homepageSeoCopy.heading}
               </span>
             </h1>
-            <p className="mt-3 max-w-xl text-sm leading-6 text-slate-700/78 dark:text-slate-200/74 md:mt-4 md:text-base md:leading-7">
+            <p className="mt-2.5 max-w-[28rem] whitespace-pre-line text-pretty text-[13.5px] leading-6 text-slate-700/88 dark:text-slate-200/82 md:text-[14.5px] md:leading-6">
               {selectStyleText(bannerCopy.subtitle, variant)}
             </p>
-            <div className="mt-4 flex flex-wrap gap-2 md:mt-6">
+            <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {statuses.map((status) => <span key={status} className="cyberpunk-status-chip">{status}</span>)}
             </div>
           </div>
@@ -2036,10 +2276,18 @@ export default function LoadedSceneBanner({
       ? { width: 1280, height: 800 }
       : { width: window.innerWidth, height: window.innerHeight }
   ));
-  const [sceneReady, setSceneReady] = useState(false);
+  const [focusReady, setFocusReady] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [articleIndex, setArticleIndex] = useState(0);
   const [fps, setFps] = useState(0);
+  const [showFps] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const debugParam = new URLSearchParams(window.location.search).get('debug');
+      if (debugParam === '1') return true;
+      if (debugParam === '0') return false;
+    }
+    return process.env.NODE_ENV === 'development';
+  });
   const [activeFocus, setActiveFocus] = useState<FocusKey>('default');
   const [interactive, setInteractive] = useState(false);
   const [hoveredBookNode, setHoveredBookNode] = useState<string | null>(null);
@@ -2096,8 +2344,13 @@ export default function LoadedSceneBanner({
 
   const handleFocusReady = useCallback((presets: Record<FocusKey, FocusPreset>) => {
     setFocusPresets(presets);
-    setSceneReady(true);
+    setFocusReady(true);
   }, []);
+
+  // 至少完成核心建筑围护与主体家具（floor + walls + living + desk）或加载队列结束后再揭幕场景，避免首屏露出空网格底盘
+  const sceneReady = Boolean(
+    focusReady && pilot && (pilot.parts.length >= 4 || (!pilot.loading && pilot.parts.length > 0)),
+  );
 
   const handleFocusSelect = useCallback((key: FocusKey) => {
     setInteractive(false);
@@ -2218,13 +2471,33 @@ export default function LoadedSceneBanner({
   const heroVisible = scrollProgress < 1.05;
   const initialPose = resolveResponsiveCameraPose(DEFAULT_FOCUS, viewport.width, viewport.height);
 
+  const canvasVisible = canvasReady && sceneReady && !canvasFailed;
+
   return (
     <section className={`relative h-screen overflow-hidden ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} aria-label="首页三维房间"
       data-room-parts={pilot?.parts.map(p => p.id).join(',') ?? ''} data-room-lit={Boolean(pilot?.light)}>
-      {(!sceneReady || canvasFailed) && <RoomAssemblyBlueprint />}
-      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-300" style={{ opacity: canvasReady && !canvasFailed ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
+      {(!canvasVisible || canvasFailed) && (
+        <RoomAssemblyBlueprint
+          variant={variant}
+          loaded={pilot?.parts.length ?? 0}
+          total={pilot?.total ?? 8}
+          failed={canvasFailed}
+        />
+      )}
+      <div data-fps-canvas className="absolute inset-0 cursor-default transition-opacity duration-700 ease-out" style={{ opacity: canvasVisible ? 1 : 0, touchAction: interactive ? 'none' : 'pan-y' }}>
         <SceneErrorBoundary onFailure={() => setCanvasFailed(true)}>
-          <Canvas onCreated={({ gl }) => { canvasRef.current = gl.domElement; gl.localClippingEnabled = true; setCanvasReady(true); }} shadows={effectiveSunLab ? 'percentage' : false} camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }} dpr={[1, 3]} gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}>
+          <Canvas
+            onCreated={({ gl }) => {
+              canvasRef.current = gl.domElement;
+              gl.localClippingEnabled = true;
+              setCanvasReady(true);
+            }}
+            frameloop={heroVisible ? 'always' : 'never'}
+            shadows={variant === 'day' ? 'percentage' : false}
+            camera={{ position: initialPose.position, fov: initialPose.fov, near: 0.1, far: 200 }}
+            dpr={[1, 2]}
+            gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}
+          >
             <Scene
               pilot={pilot}
               variant={variant}
@@ -2252,7 +2525,7 @@ export default function LoadedSceneBanner({
               onFocusSelect={handleFocusSelect}
               onFreeExplore={enterFreeExplore}
               onRightDragMark={() => { rightDraggedRef.current = true; }}
-              onFpsUpdate={setFps}
+              onFpsUpdate={showFps ? setFps : undefined}
               heroVisible={heroVisible}
             />
           </Canvas>
@@ -2260,8 +2533,8 @@ export default function LoadedSceneBanner({
       </div>
 
       {(!pilot || pilot.loading || pilot.failed.length > 0 || canvasFailed) && (
-        <div className="absolute bottom-[18%] left-4 z-20 max-w-[90vw] font-mono text-xs text-sky-950 dark:text-cyan-100 md:left-10 lg:left-16">
-          <span role="status" className="rounded bg-white/85 px-2 py-1 dark:bg-[#071424]/85">
+        <div className="absolute bottom-20 left-4 z-20 max-w-[90vw] font-mono text-xs text-slate-800 dark:text-cyan-100 md:bottom-10 md:left-10 lg:left-14">
+          <span role="status" className="rounded border border-slate-900/10 bg-white/88 px-2.5 py-1 shadow-sm backdrop-blur dark:border-cyan-300/20 dark:bg-[#071424]/88">
             {canvasFailed ? '当前设备无法显示 3D，可向下阅读文章' : pilot?.failed.length && !pilot.loading
               ? `部分资源未就绪 · ${pilot.parts.length}/${pilot.total}`
               : `${night ? '传送阵重构' : '书房搭建中'} · ${pilot?.parts.length ?? 0}/${pilot?.total ?? '…'}`}
@@ -2277,15 +2550,20 @@ export default function LoadedSceneBanner({
         </div>
       ) : null}
 
-      {sceneReady ? (
-        <div className="pointer-events-none absolute right-4 top-4 z-20 flex flex-col items-end gap-2 font-mono text-[11px] tabular-nums">
-          <span className={`inline-block rounded border px-2 py-0.5 ${
-            variant === 'day'
-              ? 'border-sky-500/30 bg-sky-50/70 text-sky-800/80'
-              : 'border-cyan-400/25 bg-[#050611]/60 text-cyan-300/80'
-          }`}>
-            {fps} FPS
-          </span>
+      {sceneReady && (showFps || (!sunLab && enableRealtimeSun && variant === 'day')) ? (
+        <div className={`pointer-events-none absolute right-4 z-20 flex flex-col items-end gap-2 font-mono text-[11px] tabular-nums ${hideHeroText ? 'top-4' : 'top-14'}`}>
+          {showFps ? (
+            <span
+              data-fps-badge
+              className={`inline-block rounded border px-2 py-0.5 backdrop-blur ${
+                variant === 'day'
+                  ? 'border-slate-900/15 bg-white/82 text-slate-800'
+                  : 'border-cyan-400/25 bg-[#050611]/72 text-cyan-300/85'
+              }`}
+            >
+              {fps} FPS
+            </span>
+          ) : null}
           {!sunLab && enableRealtimeSun && variant === 'day' ? (
             <button
               type="button"
@@ -2294,8 +2572,8 @@ export default function LoadedSceneBanner({
               onClick={() => setRealtimeSunEnabled((enabled) => !enabled)}
               className={`pointer-events-auto flex cursor-pointer items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] backdrop-blur transition ${
                 realtimeSunEnabled
-                  ? 'border-amber-500/45 bg-white/82 text-sky-950 shadow-[0_4px_14px_rgba(245,158,11,0.14)] hover:bg-amber-50/90'
-                  : 'border-sky-500/30 bg-white/75 text-sky-900/72 hover:border-sky-500/55 hover:text-sky-950'
+                  ? 'border-amber-500/45 bg-white/88 text-slate-900 shadow-[0_4px_14px_rgba(245,158,11,0.14)] hover:bg-amber-50/95'
+                  : 'border-slate-900/15 bg-white/82 text-slate-700 hover:border-sky-500/50 hover:text-slate-950'
               }`}
             >
               <span aria-hidden="true">{realtimeSunEnabled ? '☀' : '○'}</span>
@@ -2358,9 +2636,18 @@ export default function LoadedSceneBanner({
       ) : null}
 
       {showScrollCue ? (
-        <button type="button" onClick={scrollToPosts} className={`absolute bottom-5 left-1/2 z-20 flex -translate-x-1/2 cursor-pointer flex-col items-center gap-2 bg-transparent text-center transition-colors ${night ? 'text-cyan-100/65 hover:text-cyan-50' : 'text-sky-950/60 hover:text-sky-950'}`} aria-label="查看文章列表">
-          <span className="font-mono text-[10px] uppercase tracking-[0.36em]">logs</span>
-          <DownOutlined className={reducedMotion ? 'text-3xl' : 'animate-bounce text-3xl'} />
+        <button
+          type="button"
+          onClick={scrollToPosts}
+          className={`absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full border px-3.5 py-1.5 backdrop-blur-md transition md:bottom-7 ${
+            night
+              ? 'border-cyan-300/35 bg-[#050611]/78 text-cyan-100/90 shadow-[0_6px_20px_rgba(0,0,0,0.48)] hover:border-cyan-200/70 hover:bg-[#081326]/92 hover:text-cyan-50'
+              : 'border-slate-900/15 bg-white/85 text-slate-800 shadow-[0_6px_18px_rgba(15,23,42,0.1)] hover:border-sky-500/45 hover:bg-white hover:text-slate-950'
+          }`}
+          aria-label="查看文章列表"
+        >
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.28em]">LOGS</span>
+          <DownOutlined className={reducedMotion ? 'text-xs' : 'animate-bounce text-xs'} />
         </button>
       ) : null}
       <div data-scene-scroll-fade className={`pointer-events-none absolute inset-0 z-30 ${night ? 'bg-[#050611]' : 'bg-[#f8fafc]'}`} style={{ opacity: Math.min(scrollProgress * 1.65, 1) }} />

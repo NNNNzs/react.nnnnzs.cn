@@ -215,9 +215,9 @@ export default function CyberpunkLights({
 
   const v = variant === 'day'
     ? {
-        ambientIntensity: 0.82, ambientColor: '#fff7ed',
-        windowIntensity: 4.8, windowColor: '#ffe0ad', windowAngle: 0.82, windowPenumbra: 0.86, windowDecay: 1.15,
-        exteriorWindowIntensity: 0.42, exteriorWindowColor: '#fff4cf', exteriorWindowDistance: 8, exteriorWindowDecay: 1.35,
+        ambientIntensity: 0.46, ambientColor: '#e6f0ff',
+        windowIntensity: 4.2, windowColor: '#ffe2b0', windowAngle: 0.84, windowPenumbra: 0.86, windowDecay: 1.15,
+        exteriorWindowIntensity: 0.55, exteriorWindowColor: '#d8eeff', exteriorWindowDistance: 9.5, exteriorWindowDecay: 1.3,
         ceilingCyanIntensity: 0.05, ceilingCyanColor: '#dbeafe', ceilingCyanDistance: 3.4, ceilingCyanDecay: 2,
         ceilingPurpleIntensity: 0.025, ceilingPurpleColor: '#fde2e4', ceilingPurpleDistance: 2.8, ceilingPurpleDecay: 2,
       }
@@ -288,14 +288,32 @@ export default function CyberpunkLights({
     <>
       <ambientLight ref={ambientLightRef} intensity={v.ambientIntensity} color={v.ambientColor} />
 
-      {/* 日间：从北窗斜射进来的暖色阳光，让白天“活”过来。夜间不渲染。 */}
+      {/* 日间：从北窗斜射进来的暖色阳光 + 冷天光漫射反弹，建立清晰冷暖对比与投影锚点。夜间不渲染。 */}
       {variant === 'day' && (
-        <directionalLight
-          position={[1.2, 4.6, -5.5]}
-          intensity={1.2}
-          color="#fff2d8"
-          target-position={[-0.2, 0.6, 0.8]}
-        />
+        <>
+          <hemisphereLight color="#c4e0ff" groundColor="#6b5139" intensity={0.48} />
+          <directionalLight
+            position={[1.4, 4.8, -5.6]}
+            intensity={2.35}
+            color="#ffe8c2"
+            target-position={[-0.2, 0.6, 0.8]}
+            castShadow
+            shadow-mapSize={[2048, 2048]}
+            shadow-bias={-0.00015}
+            shadow-normalBias={0.004}
+            shadow-camera-left={-7.8}
+            shadow-camera-right={7.8}
+            shadow-camera-top={7.8}
+            shadow-camera-bottom={-7.8}
+            shadow-camera-near={1}
+            shadow-camera-far={30}
+          />
+          <directionalLight
+            position={[-1.8, 3.6, -4.2]}
+            intensity={0.62}
+            color="#b8dcff"
+          />
+        </>
       )}
 
       <SpotFixture

@@ -16,6 +16,7 @@ test('desktop landscape viewports preserve baseline camera poses and 3D hotspot 
     [1680, 759],
     [1440, 900],
     [1280, 800],
+    [1280, 720],
     [1024, 768],
   ] as const) {
     assert.equal(shouldUseCompactHotspotDock(width, height), false);
@@ -84,7 +85,7 @@ test('mobile 390x844 workstation focus frames all three monitors horizontally', 
     [-0.94, 1.55, -2.15],
   ];
 
-  for (const corner of monitorCorners) {
+    for (const corner of monitorCorners) {
     const projected = projectWorldToViewport(corner, deskPose, width, height);
     assert.ok(projected.depth > 0);
     assert.ok(
@@ -95,5 +96,66 @@ test('mobile 390x844 workstation focus frames all three monitors horizontally', 
       projected.y >= 120 && projected.y <= height - 160,
       `monitor corner ${corner.join(',')} projected y=${projected.y} should stay clear of top/bottom toolbars`,
     );
+  }
+});
+
+test('1440x900 and 1280x720 default hero view keeps 3D hotspots clear of hero copy, terminal screen, and each other', () => {
+  const pillHalfW = 54;
+  const pillHalfH = 18;
+
+  for (const [width, height, heroRight, heroBottom] of [
+    [1440, 900, 520, 350],
+    [1280, 720, 500, 285],
+  ] as const) {
+    const pose = resolveResponsiveCameraPose(DEFAULT_FOCUS, width, height);
+    const placed: Array<{ key: string; left: number; right: number; top: number; bottom: number }> = [];
+
+    const termTopLeft = projectWorldToViewport([-0.59, 1.41, 0.31], pose, width, height);
+    const termBotRight = projectWorldToViewport([0.03, 0.71, 0.31], pose, width, height);
+
+    for (const key of FOCUS_KEYS) {
+      const p = projectWorldToViewport(FOCUS_PRESETS[key].marker, pose, width, height);
+      const box = {
+        key,
+        left: p.x - pillHalfW,
+        right: p.x + pillHalfW,
+        top: p.y - pillHalfH,
+        bottom: p.y + pillHalfH,
+      };
+
+      const overlapsHero = box.left < heroRight && box.top < heroBottom;
+      assert.equal(
+        overlapsHero,
+        false,
+        `${key} hotspot (${Math.round(p.x)},${Math.round(p.y)}) must not overlap left hero copy on ${width}x${height}`,
+      );
+
+      if (key === 'living') {
+        const overlapsTerminal =
+          box.right > termTopLeft.x &&
+          box.left < termBotRight.x &&
+          box.bottom > termTopLeft.y &&
+          box.top < termBotRight.y;
+        assert.equal(
+          overlapsTerminal,
+          false,
+          `living hotspot must not occlude article_terminal_screen on ${width}x${height}`,
+        );
+      }
+
+      for (const prev of placed) {
+        const overlapsPrev =
+          box.left < prev.right &&
+          box.right > prev.left &&
+          box.top < prev.bottom &&
+          box.bottom > prev.top;
+        assert.equal(
+          overlapsPrev,
+          false,
+          `${key} and ${prev.key} hotspots must not overlap on ${width}x${height}`,
+        );
+      }
+      placed.push(box);
+    }
   }
 });

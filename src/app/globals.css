@@ -98,19 +98,17 @@ body {
 .cyberpunk-hero-atmosphere {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   background:
-    radial-gradient(circle at 22% 28%, rgba(14, 165, 233, 0.12), transparent 30%),
-    radial-gradient(circle at 82% 62%, rgba(236, 72, 153, 0.08), transparent 34%),
-    linear-gradient(90deg, rgba(248, 250, 252, 0.74) 0%, rgba(248, 250, 252, 0.18) 42%, rgba(248, 250, 252, 0.58) 100%),
-    linear-gradient(180deg, rgba(248, 250, 252, 0.08), rgba(248, 250, 252, 0.76));
+    radial-gradient(ellipse 44% 40% at 17% 21%, rgba(248, 250, 252, 0.58) 0%, rgba(248, 250, 252, 0.22) 56%, transparent 100%),
+    linear-gradient(180deg, transparent 86%, rgba(248, 250, 252, 0.42) 100%);
 }
 
 .dark .cyberpunk-hero-atmosphere {
   background:
-    radial-gradient(circle at 22% 28%, rgba(0, 240, 255, 0.18), transparent 30%),
-    radial-gradient(circle at 82% 62%, rgba(255, 0, 102, 0.13), transparent 34%),
-    linear-gradient(90deg, rgba(5, 6, 17, 0.86) 0%, rgba(5, 6, 17, 0.34) 42%, rgba(5, 6, 17, 0.72) 100%),
-    linear-gradient(180deg, rgba(5, 6, 17, 0.2), rgba(5, 6, 17, 0.92));
+    radial-gradient(circle at 14% 20%, rgba(0, 240, 255, 0.08), transparent 28%),
+    radial-gradient(ellipse 46% 42% at 17% 21%, rgba(5, 6, 17, 0.64) 0%, rgba(5, 6, 17, 0.24) 58%, transparent 100%),
+    linear-gradient(180deg, transparent 84%, rgba(5, 6, 17, 0.68) 100%);
 }
 
 .cyberpunk-scanline {
@@ -154,43 +152,49 @@ body {
 }
 
 .cyberpunk-hero-title {
-  max-width: 720px;
+  max-width: 560px;
   color: #0f172a;
-  font-size: clamp(4.5rem, 13vw, 10.5rem);
+  font-size: clamp(3.15rem, min(7.8vw, 11vh), 6.2rem);
   font-weight: 900;
-  line-height: 0.86;
-  letter-spacing: 0;
-  text-shadow:
-    0 0 18px rgba(14, 165, 233, 0.16),
-    0 0 44px rgba(236, 72, 153, 0.1),
-    0 18px 80px rgba(15, 23, 42, 0.16);
+  line-height: 0.9;
+  letter-spacing: -0.02em;
+  text-shadow: none;
 }
 
 .dark .cyberpunk-hero-title {
   color: #f8fbff;
   text-shadow:
-    0 0 18px rgba(103, 232, 249, 0.4),
-    0 0 44px rgba(255, 0, 102, 0.34),
-    0 18px 80px rgba(0, 0, 0, 0.65);
+    0 0 10px rgba(103, 232, 249, 0.26),
+    0 0 22px rgba(255, 0, 102, 0.16),
+    0 6px 22px rgba(0, 0, 0, 0.55);
 }
 
 .cyberpunk-status-chip {
-  border: 1px solid rgba(14, 165, 233, 0.22);
-  background: rgba(255, 255, 255, 0.62);
-  padding: 8px 10px;
-  color: rgba(12, 74, 110, 0.78);
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: rgba(30, 41, 59, 0.82);
   font-family: var(--font-mono, "SF Mono", Monaco, Consolas, monospace);
   font-size: 10px;
-  letter-spacing: 0.18em;
-  box-shadow: inset 0 0 18px rgba(14, 165, 233, 0.05);
-  backdrop-filter: blur(10px);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  user-select: none;
+}
+
+.cyberpunk-status-chip + .cyberpunk-status-chip::before {
+  margin-right: 0.55rem;
+  color: rgba(100, 116, 139, 0.65);
+  content: "·";
 }
 
 .dark .cyberpunk-status-chip {
-  border-color: rgba(103, 232, 249, 0.28);
-  background: rgba(8, 14, 30, 0.62);
-  color: rgba(207, 250, 254, 0.74);
-  box-shadow: inset 0 0 18px rgba(34, 211, 238, 0.06);
+  color: rgba(207, 250, 254, 0.8);
+}
+
+.dark .cyberpunk-status-chip + .cyberpunk-status-chip::before {
+  color: rgba(103, 232, 249, 0.45);
 }
 
 .cyberpunk-diagnostic-panel {

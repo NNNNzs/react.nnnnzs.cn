@@ -15,10 +15,11 @@ import {
 
 const MOSS_GLB_URL = '/models/moss/moss-550w.glb';
 const RIGHT_MONITOR_NODE_NAME = 'monitor_right_screen';
-/** 监控画面刷新间隔（约 18 FPS，保留 CCTV 监控质感且几乎不占主渲染预算） */
-const FEED_UPDATE_INTERVAL_SEC = 1 / 18;
-const FEED_WIDTH = 512;
-const FEED_HEIGHT = 320;
+/** 聚焦工作区时保持 ~15 FPS 流畅监控，全景远眺时降为 6 FPS，大幅降低离屏整场景渲染开销 */
+const FEED_ACTIVE_INTERVAL_SEC = 1 / 15;
+const FEED_OVERVIEW_INTERVAL_SEC = 1 / 6;
+const FEED_WIDTH = 384;
+const FEED_HEIGHT = 240;
 
 interface RedEyeOverlay {
   group: THREE.Group;
@@ -278,11 +279,13 @@ export default function MossCameraRig({
   reducedMotion,
   enabled = true,
   readyToLoad = true,
+  highDetail = false,
 }: {
   variant: HomepageSceneVariant;
   reducedMotion: boolean;
   enabled?: boolean;
   readyToLoad?: boolean;
+  highDetail?: boolean;
 }) {
   const { scene: rootScene } = useThree();
   const [handles, setHandles] = useState<MossJointHandles | null>(null);
@@ -480,10 +483,11 @@ export default function MossCameraRig({
         feedOverlay.hudTexture.needsUpdate = true;
       }
     }
+    const feedIntervalSec = highDetail ? FEED_ACTIVE_INTERVAL_SEC : FEED_OVERVIEW_INTERVAL_SEC;
     if (
       feedOverlay &&
       handles.headPitchJoint &&
-      (lastFeedRenderRef.current < 0 || elapsed - lastFeedRenderRef.current >= FEED_UPDATE_INTERVAL_SEC)
+      (lastFeedRenderRef.current < 0 || elapsed - lastFeedRenderRef.current >= feedIntervalSec)
     ) {
       lastFeedRenderRef.current = elapsed;
       groupRef.current.updateMatrixWorld(true);

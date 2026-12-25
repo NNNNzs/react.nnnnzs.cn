@@ -155,29 +155,38 @@ export function createDataScreenTexture(data: ScreenTextureData): THREE.CanvasTe
   canvas.height = 360;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#050712';
+  const bgGrad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+  bgGrad.addColorStop(0, '#0a2236');
+  bgGrad.addColorStop(0.55, '#071728');
+  bgGrad.addColorStop(1, '#05101d');
+  ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  ctx.fillStyle = '#07121f';
-  ctx.fillRect(0, 0, canvas.width, 28);
+  ctx.strokeStyle = 'rgba(56, 232, 255, 0.34)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
+
+  ctx.fillStyle = '#0d2b44';
+  ctx.fillRect(6, 6, canvas.width - 12, 30);
   ctx.fillStyle = data.headerColor;
-  ctx.font = '11px monospace';
-  ctx.globalAlpha = 0.9;
-  ctx.fillText(data.headerText, 12, 18);
+  ctx.font = 'bold 13px monospace';
+  ctx.globalAlpha = 0.96;
+  ctx.fillText(data.headerText, 16, 25);
 
   ctx.globalAlpha = 1;
   data.lines.forEach((line, i) => {
-    const y = 50 + i * 32;
-    if (y > 340) return;
+    const y = 56 + i * 33;
+    if (y > 342) return;
 
     if (line.highlight) {
       ctx.fillStyle = line.color || '#00f0ff';
-      ctx.globalAlpha = 0.12;
-      ctx.fillRect(8, y - 14, canvas.width - 16, 28);
+      ctx.globalAlpha = 0.2;
+      ctx.fillRect(10, y - 16, canvas.width - 20, 28);
     }
 
-    ctx.font = line.highlight ? 'bold 12px monospace' : '11px monospace';
-    ctx.fillStyle = line.color || '#a0c4e8';
+    ctx.globalAlpha = 1;
+    ctx.font = line.highlight ? 'bold 13px monospace' : '12px monospace';
+    ctx.fillStyle = line.color || '#b8dcff';
     ctx.globalAlpha = line.highlight ? 1.0 : 0.7;
     ctx.fillText(line.text, 16, y);
   });

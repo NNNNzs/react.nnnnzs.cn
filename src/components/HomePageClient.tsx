@@ -31,17 +31,17 @@ function Homepage3DBannerFallback() {
       <RoomAssemblyBlueprint />
       <div className="cyberpunk-hero-atmosphere" />
       <div className="cyberpunk-scanline hidden dark:block" />
-      <div className="absolute left-4 right-4 top-[14vh] max-w-5xl md:left-10 lg:left-16">
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.32em] text-sky-900/65 dark:text-cyan-100/65">
+      <div className="absolute left-4 right-4 top-14 max-w-[27.5rem] sm:top-[8.5vh] md:left-10 md:max-w-[29rem] lg:left-14">
+        <div className="mb-2.5 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.28em] text-slate-700/75 dark:text-cyan-100/70">
           <span className="cyberpunk-kicker">NEON NOMAD / TECH NOTES</span>
         </div>
         <h1 className="cyberpunk-hero-title">
           <span className="block">{homepageSeoCopy.siteName}</span>
-          <span className="mt-4 block max-w-2xl font-sans text-base font-semibold leading-7 tracking-normal text-sky-950/75 dark:text-cyan-100/80 md:text-xl">
+          <span className="mt-2.5 block max-w-md font-sans text-base font-semibold leading-6 tracking-normal text-slate-800/90 dark:text-cyan-100/85 md:text-lg md:leading-7">
             {homepageSeoCopy.heading}
           </span>
         </h1>
-        <p className="mt-4 max-w-2xl text-sm leading-7 text-slate-700/78 dark:text-slate-200/74 md:text-base">
+        <p className="mt-2.5 max-w-[27rem] text-pretty text-[13.5px] leading-6 text-slate-700/85 dark:text-slate-200/80 md:text-[15px] md:leading-6">
           {homepageSeoCopy.description}
         </p>
       </div>

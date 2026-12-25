@@ -41,7 +41,7 @@ export const FOCUS_PRESETS: Record<ZoneFocusKey, FocusPreset> = {
     rootName: 'desk_root',
     position: [-2.16, 2.08, -0.1],
     target: [-2.16, 1.24, -2.38],
-    marker: [-1.85, 1.4, -1.9],
+    marker: [-1.92, 0.84, -1.58],
     fov: 40,
   },
   living: {
@@ -50,7 +50,7 @@ export const FOCUS_PRESETS: Record<ZoneFocusKey, FocusPreset> = {
     rootName: 'article_terminal_root',
     position: [-0.28, 1.72, 2.62],
     target: [-0.28, 0.96, 0.3],
-    marker: [-0.28, 1.4, 0.72],
+    marker: [-0.28, 0.52, 0.58],
     fov: 38,
   },
   bookshelf: {
@@ -59,7 +59,7 @@ export const FOCUS_PRESETS: Record<ZoneFocusKey, FocusPreset> = {
     rootName: 'bookshelf_root',
     position: [0.82, 1.56, -2.05],
     target: [3.08, 1.36, -2.05],
-    marker: [3.15, 2.22, -2.52],
+    marker: [3.15, 2.05, -2.35],
     fov: 46,
   },
   server: {
@@ -68,7 +68,7 @@ export const FOCUS_PRESETS: Record<ZoneFocusKey, FocusPreset> = {
     rootName: 'server_rack_root',
     position: [-0.42, 1.48, 0.22],
     target: [-0.42, 1.02, -1.78],
-    marker: [-0.42, 1.68, -2.04],
+    marker: [-0.42, 1.42, -1.78],
     fov: 44,
   },
   sleep: {
@@ -77,7 +77,7 @@ export const FOCUS_PRESETS: Record<ZoneFocusKey, FocusPreset> = {
     rootName: 'bed_root',
     position: [-0.55, 1.75, 2.65],
     target: [2.56, 0.72, 0.66],
-    marker: [2.56, 1.05, 0.66],
+    marker: [2.48, 1.02, 0.66],
     fov: 44,
   },
 };
